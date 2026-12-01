@@ -1610,6 +1610,13 @@ class _StatusPalette {
           color: CaptainTheme.danger,
           icon: Icons.cancel_rounded,
         );
+      // Left unfinished past its service day; closed by the backend.
+      case 'expired':
+        return _StatusPalette(
+          label: 'Expired',
+          color: CaptainTheme.mutedText,
+          icon: Icons.history_toggle_off_rounded,
+        );
       default:
         return _StatusPalette(
           label: raw,

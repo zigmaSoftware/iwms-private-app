@@ -1,16 +1,14 @@
-/// Sequencing rules for a crew holding more than one trip of the SAME
-/// collection type in a day.
+/// Sequencing rules for a crew holding more than one trip in a day.
 ///
-/// The domain allows a second same-type trip only at a different time (a 06:30
-/// bin run and a 15:00 bin run), and those run one after the other: the later
-/// trip stays locked until the earlier one has no work left. The backend
-/// enforces the same order — `find_active_assignment_for_operator` resolves
-/// scans to the earliest unfinished trip of the scanned type, and rejects a
-/// locked trip's bin with `TRIP_LOCKED` — so this is the UI half of one rule,
-/// not a second opinion.
+/// A vehicle and its crew run one trip at a time, in scheduled order. The
+/// backend enforces this on Start (`collection_blocking_assignment`, 409
+/// TRIP_BLOCKED): a trip already In Progress blocks every other trip, and
+/// otherwise the earliest trip not yet ended blocks the later ones — even when
+/// all its stops are resolved, until the driver presses End Trip. This is the
+/// UI half of that one rule, so the two can never disagree.
 ///
-/// Different collection types do NOT block each other: a household trip and a
-/// bin trip at the same time are both live.
+/// Collection type no longer matters: one trip can hold bins, households and
+/// bulk generators together.
 library;
 
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
@@ -19,20 +17,19 @@ import 'package:iwms_private_app/data/models/operator_trip_models.dart';
 class TripBlocker {
   const TripBlocker({required this.blockedBy, required this.position});
 
-  /// The earlier same-type trip still holding this one closed.
+  /// The running or earlier trip still holding this one closed.
   final OperatorTripToday blockedBy;
 
-  /// 1-based position of the locked trip among its own collection type, for
-  /// copy like "Trip 2 of 2".
+  /// 1-based position of the locked trip in today's run order, for copy like
+  /// "Trip 2 of 2".
   final int position;
 
   String get message {
     final time = blockedBy.scheduledTimeLabel;
-    final label = blockedBy.assignmentTypeLabel.toLowerCase();
     if (time.isEmpty) {
-      return 'Finish your current $label trip to unlock this one.';
+      return 'End your current trip to unlock this one.';
     }
-    return 'Finish your $time $label trip to unlock this one.';
+    return 'End your $time trip to unlock this one.';
   }
 }
 
@@ -45,30 +42,27 @@ class TripBlocker {
 Map<String, TripBlocker> tripBlockers(List<OperatorTripToday> trips) {
   final blockers = <String, TripBlocker>{};
 
-  // Group by collection type: only same-type trips gate each other.
-  final byType = <String, List<OperatorTripToday>>{};
+  // The live trip: the one already running, else the earliest not yet ended.
+  OperatorTripToday? liveTrip;
   for (final trip in trips) {
-    byType.putIfAbsent(trip.collectionType ?? '', () => []).add(trip);
-  }
-
-  for (final group in byType.values) {
-    if (group.length < 2) continue;
-    // The first unfinished trip in the group is the live one; everything after
-    // it is locked and reports that same trip as its blocker — so trip 3 says
-    // "finish your 06:30 trip", not "finish your 15:00 trip", which the driver
-    // cannot act on yet either.
-    OperatorTripToday? liveTrip;
-    for (var i = 0; i < group.length; i++) {
-      final trip = group[i];
-      if (liveTrip == null) {
-        if (!trip.isFinished) liveTrip = trip;
-        continue;
-      }
-      blockers[trip.assignmentUniqueId] = TripBlocker(
-        blockedBy: liveTrip,
-        position: i + 1,
-      );
+    if (!trip.isClosed && trip.isStarted) {
+      liveTrip = trip;
+      break;
     }
+  }
+  liveTrip ??= trips.where((trip) => !trip.isClosed).firstOrNull;
+  if (liveTrip == null) return blockers;
+
+  // Every other open trip waits for it — trip 3 says "end your 06:30 trip",
+  // not "end your 15:00 trip", which the driver cannot act on yet either.
+  for (var i = 0; i < trips.length; i++) {
+    final trip = trips[i];
+    if (trip.isClosed || identical(trip, liveTrip)) continue;
+    if (trip.assignmentUniqueId == liveTrip.assignmentUniqueId) continue;
+    blockers[trip.assignmentUniqueId] = TripBlocker(
+      blockedBy: liveTrip,
+      position: i + 1,
+    );
   }
 
   return blockers;

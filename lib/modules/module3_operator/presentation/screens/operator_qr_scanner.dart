@@ -525,6 +525,14 @@ class _OperatorQRScannerState extends State<OperatorQRScanner> {
           return _TripMembership.onTrip;
         }
       }
+      // Only the first page of household stops (households and bulk
+      // generators) is in hand. If the trip has more, the customer may be on
+      // a later page: let the backend decide (CUSTOMER_NOT_IN_TRIP).
+      final householdTotal =
+          trip.progress.householdTotalOr(trip.progress.total);
+      if (householdTotal > trip.householdCollections.length) {
+        return _TripMembership.unknown;
+      }
       return _TripMembership.notOnTrip;
     } catch (_) {
       return _TripMembership.unknown;

@@ -270,11 +270,19 @@ class SupervisorStop {
     this.imageUrl,
     this.customerAvailableAt,
     this.customerAvailableNote,
+    this.isBulk = false,
+    this.isWithoutQr = false,
   });
 
   final String uniqueId;
   final int sequence;
   final bool isHousehold;
+
+  /// Household stop for a bulk waste generator (hotel, market…).
+  final bool isBulk;
+
+  /// Count-only customer created without a QR: no QR card to show.
+  final bool isWithoutQr;
   final String name; // bin name, or household/customer name
   final String? entityId;
   final String? binId;
@@ -350,6 +358,9 @@ class SupervisorStop {
       imageUrl: json['image']?.toString(),
       customerAvailableAt: _parseDate(json['customer_available_at']),
       customerAvailableNote: json['customer_available_note']?.toString(),
+      isBulk: json['collection_type']?.toString() == 'bulk_waste_collection' ||
+          customer['is_bulkwaste_generator'] == true,
+      isWithoutQr: customer['is_without_qr'] == true,
     );
   }
 
@@ -451,7 +462,7 @@ class SupervisorAssignment {
   /// marked repaired (backend `vehicle_under_breakdown`).
   final bool vehicleUnderBreakdown;
 
-  bool get isRemaining => !isCompleted && !isCancelled;
+  bool get isRemaining => !isCompleted && !isCancelled && !isExpired;
   int get collectedCount => stops.where((s) => s.isCollected).length;
   int get unavailableCount => stops
       .where((s) =>
@@ -674,6 +685,9 @@ class SupervisorAssignment {
   bool get isInProgress => status.toUpperCase() == 'IN_PROGRESS';
   bool get isCompleted => status.toUpperCase() == 'COMPLETED';
   bool get isCancelled => status.toUpperCase() == 'CANCELLED';
+
+  /// Left unfinished past its service day; the backend closed it.
+  bool get isExpired => status.toUpperCase() == 'EXPIRED';
   bool get isPendingApproval => approvalStatus.toUpperCase() == 'PENDING';
 
   /// Human-readable status: "In Progress" instead of "IN_PROGRESS".
@@ -700,7 +714,7 @@ class SupervisorAssignment {
     final vehicle = (json['vehicle'] as Map?) ?? const {};
     final staff = (json['effective_staff'] as Map?) ?? const {};
     final log = (json['trip_log_summary'] as Map?) ?? const {};
-    final closed = {'COMPLETED', 'CANCELLED'}
+    final closed = {'COMPLETED', 'CANCELLED', 'EXPIRED'}
         .contains(_normStatus(json['status'], fallback: 'SCHEDULED'));
 
     final wardName = ward['ward_name']?.toString() ??
@@ -735,6 +749,7 @@ class SupervisorAssignment {
           json['unique_id']?.toString() ??
           '',
       wasteTypeName: wasteType['waste_type_name']?.toString() ??
+          _wasteTypeNames(json['waste_types']) ??
           tripPlan['waste_type_name']?.toString() ??
           '',
       vehicleNo: (closed ? log['vehicle_no'] : null)?.toString() ??
@@ -828,7 +843,9 @@ class SupervisorAssignment {
       tripCode: tripAssignment['display_code']?.toString() ??
           json['unique_id']?.toString() ??
           '',
-      wasteTypeName: wasteType['waste_type_name']?.toString() ?? '',
+      wasteTypeName: wasteType['waste_type_name']?.toString() ??
+          _wasteTypeNames(json['waste_types']) ??
+          '',
       vehicleNo: vehicle['vehicle_no']?.toString() ?? '',
       driverName: driver['employee_name']?.toString() ?? '',
       operatorName: operator['employee_name']?.toString() ?? '',
@@ -1010,6 +1027,17 @@ String _str(dynamic v) => v == null ? '' : v.toString().trim();
 /// against. The API returns human strings ("In Progress"), but the widgets
 /// test `status.toUpperCase() == 'IN_PROGRESS'` — so spaces/hyphens become
 /// underscores here.
+/// "Wet Waste, Dry Waste" from a `waste_types` list, or null when absent.
+String? _wasteTypeNames(dynamic raw) {
+  if (raw is! List) return null;
+  final names = raw
+      .whereType<Map>()
+      .map((e) => e['waste_type_name']?.toString().trim() ?? '')
+      .where((n) => n.isNotEmpty)
+      .toList();
+  return names.isEmpty ? null : names.join(', ');
+}
+
 String _normStatus(dynamic v, {String fallback = ''}) {
   final s = v?.toString().trim() ?? '';
   if (s.isEmpty) return fallback;
@@ -1574,10 +1602,18 @@ class SupervisorHousehold {
     required this.blockNo,
     required this.flatNo,
     required this.villaNo,
+    this.isBulkGenerator = false,
+    this.isWithoutQr = false,
   });
 
   final String uniqueId;
   final String customerId;
+
+  /// Bulk waste generator (hotel, market…).
+  final bool isBulkGenerator;
+
+  /// Count-only customer created without a QR ("Customer-1"…).
+  final bool isWithoutQr;
   final String name;
   final String contactNo;
   final String buildingNo;
@@ -1686,6 +1722,8 @@ class SupervisorHousehold {
       blockNo: _str(j['block_no']),
       flatNo: _str(j['flat_no']),
       villaNo: _str(j['villa_no']),
+      isBulkGenerator: j['is_bulkwaste_generator'] == true,
+      isWithoutQr: j['is_without_qr'] == true,
     );
   }
 }

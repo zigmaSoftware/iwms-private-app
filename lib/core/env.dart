@@ -35,8 +35,8 @@ const bool kShowBinHouseholdKpiCards =
 
 
 
-const String _defaultPrivateApiBase = 'http://192.168.6.248:8000/api/v1';
-const String _defaultPrivateBackendOrigin = 'http://192.168.6.248:8000';
+const String _defaultPrivateApiBase = 'http://192.168.3.120:8000/api/v1';
+const String _defaultPrivateBackendOrigin = 'http://192.168.3.120:8000';
 
 // Override the private backend bases via dart-define if needed.
 const String _localApiOverride = String.fromEnvironment(
