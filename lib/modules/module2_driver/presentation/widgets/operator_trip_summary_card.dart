@@ -266,6 +266,11 @@ class _StatusPalette {
           color: CaptainTheme.danger,
           icon: Icons.cancel_rounded,
         );
+      case 'expired':
+        return _StatusPalette(
+          color: CaptainTheme.mutedText,
+          icon: Icons.history_toggle_off_rounded,
+        );
       default:
         return _StatusPalette(
           color:

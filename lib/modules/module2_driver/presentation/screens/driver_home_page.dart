@@ -37,7 +37,7 @@ import 'package:iwms_private_app/core/ors_service.dart';
 import 'package:iwms_private_app/core/network/authorized_dio.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/screens/attendance/attendance_driver.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/screens/captain_home_tab.dart';
-import 'package:iwms_private_app/modules/module2_driver/presentation/state/collection_mode_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/state/trip_sequence.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/captain_theme.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/driver_theme.dart';
@@ -218,8 +218,9 @@ class _DriverHomePageState extends State<DriverHomePage> {
     });
     // Hydrate the persisted light/dark choice before first paint settles.
     CaptainThemeStore.load();
-    // Hydrate the persisted Household/Bin toggle choice the same way.
-    CollectionModeStore.load();
+    // The Household/Bin toggle is gone (one trip card now shows both lists);
+    // drop the choice it used to persist.
+    unawaited(_clearLegacyCollectionMode());
     _tripRepository = getIt<OperatorTripRepository>();
     unawaited(PushNotificationService.instance.initAndRegister(
       registerUrl: ApiConfig.registerStaffFcmToken,
@@ -293,13 +294,16 @@ class _DriverHomePageState extends State<DriverHomePage> {
     safeMove(_mapController, target, 15.0, debugSource: '_centerOnDriver');
   }
 
-  bool _tripMatchesMode(OperatorTripToday trip, CollectionMode mode) {
-    return mode == CollectionMode.household
-        ? trip.isHousehold
-        : !trip.isHousehold;
+  Future<void> _clearLegacyCollectionMode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('driver_collection_mode');
+    } catch (_) {}
   }
 
-  /// Today's trips for [mode] that are still the driver's to work.
+  /// Today's trips that are still the driver's to work. A trip can hold bins,
+  /// households and bulk generators together, so every live trip shows; its
+  /// card renders whichever stop lists it has.
   ///
   /// CLOSED assignments are dropped: once the backend marks an assignment
   /// Completed — whether the driver ended it, or a supervisor approved a
@@ -312,34 +316,23 @@ class _DriverHomePageState extends State<DriverHomePage> {
   ///
   /// Filtering here (rather than only in the carousel widget) keeps selection,
   /// the map tab and the scan button on the same set — see
-  /// [_applyCollectionModeState], which picks the selected trip from this list.
+  /// [_applyTripSelection], which picks the selected trip from this list.
   /// Trip sequencing is unaffected: `tripBlockers` only ever nominates an
   /// UNFINISHED trip as a blocker, so removing closed ones cannot leave a
   /// later trip stuck locked.
-  List<OperatorTripToday> _tripsForMode(
-    CollectionMode mode, [
-    List<OperatorTripToday>? source,
-  ]) {
+  List<OperatorTripToday> _liveTrips([List<OperatorTripToday>? source]) {
     final trips = source ?? _todayTrips;
-    return trips
-        .where((trip) => _tripMatchesMode(trip, mode) && !trip.isClosed)
-        .toList();
+    return trips.where((trip) => !trip.isClosed).toList();
   }
 
-  /// Trips for [mode] that were closed today — used only to tell "nothing
-  /// assigned" apart from "everything done" on the empty state.
-  int _closedTripCountForMode(
-    CollectionMode mode, [
-    List<OperatorTripToday>? source,
-  ]) {
+  /// Trips closed today — used only to tell "nothing assigned" apart from
+  /// "everything done" on the empty state.
+  int _closedTripCount([List<OperatorTripToday>? source]) {
     final trips = source ?? _todayTrips;
-    return trips
-        .where((trip) => _tripMatchesMode(trip, mode) && trip.isClosed)
-        .length;
+    return trips.where((trip) => trip.isClosed).length;
   }
 
-  List<OperatorTripToday> get _visibleTodayTrips =>
-      _tripsForMode(CollectionModeStore.mode.value);
+  List<OperatorTripToday> get _visibleTodayTrips => _liveTrips();
 
   OperatorTripToday? _tripById(
     Iterable<OperatorTripToday> trips,
@@ -374,10 +367,10 @@ class _DriverHomePageState extends State<DriverHomePage> {
     return tripBlockers(_visibleTodayTrips)[trip.assignmentUniqueId];
   }
 
-  /// Re-derive the selected trip for [mode] from [sourceTrips] (defaulting to
+  /// Re-derive the selected trip from [sourceTrips] (defaulting to
   /// `_todayTrips`), preferring — in order — [preferredTripId], whatever trip
   /// is currently shown on the Map tab, whatever trip is currently `_todayTrip`,
-  /// and finally the first workable trip in the mode.
+  /// and finally the first workable trip.
   ///
   /// This is the single place selection is (re)computed after ANY trips
   /// refresh — including pull-to-refresh — specifically so a refresh never
@@ -387,13 +380,12 @@ class _DriverHomePageState extends State<DriverHomePage> {
   /// can trigger `RefreshIndicator`'s pull-to-refresh even on a small
   /// overscroll-and-release) would silently snap the driver back to the bin
   /// trip after they'd explicitly opened a household trip's map.
-  void _applyCollectionModeState(
-    CollectionMode mode, {
+  void _applyTripSelection({
     List<OperatorTripToday>? sourceTrips,
     String? preferredTripId,
   }) {
     final allTrips = sourceTrips ?? _todayTrips;
-    final visibleTrips = _tripsForMode(mode, allTrips);
+    final visibleTrips = _liveTrips(allTrips);
     final selectedTrip = _tripById(visibleTrips, preferredTripId) ??
         _tripById(visibleTrips, _mapTrip?.assignmentUniqueId) ??
         _tripById(visibleTrips, _todayTrip?.assignmentUniqueId) ??
@@ -419,14 +411,6 @@ class _DriverHomePageState extends State<DriverHomePage> {
         if (selectedTrip != null) selectedTrip.toHistorySummary(),
       ];
     });
-  }
-
-  Future<void> _onCollectionModeChanged(CollectionMode mode) async {
-    if (CollectionModeStore.mode.value == mode) return;
-    await CollectionModeStore.set(mode);
-    if (!mounted) return;
-    _applyCollectionModeState(mode,
-        preferredTripId: _todayTrip?.assignmentUniqueId);
   }
 
   @override
@@ -471,21 +455,13 @@ class _DriverHomePageState extends State<DriverHomePage> {
             // flips so every mode-aware token re-resolves.
             return ValueListenableBuilder<bool>(
               valueListenable: CaptainThemeStore.isDark,
-              builder: (context, _, __) =>
-                  ValueListenableBuilder<CollectionMode>(
-                // Rebuild when the Household/Bin toggle flips, so the
-                // carousel, home list, map and scan button all switch to
-                // showing only the selected mode's trips.
-                valueListenable: CollectionModeStore.mode,
-                builder: (context, collectionMode, __) => _buildShell(
-                  context,
-                  driverLocation,
-                  nameFromState,
-                  empIdFromState,
-                  employeeIdFromState,
-                  selectedVehicle,
-                  collectionMode,
-                ),
+              builder: (context, _, __) => _buildShell(
+                context,
+                driverLocation,
+                nameFromState,
+                empIdFromState,
+                employeeIdFromState,
+                selectedVehicle,
               ),
             );
           },
@@ -501,7 +477,6 @@ class _DriverHomePageState extends State<DriverHomePage> {
     String? empIdFromState,
     String? employeeIdFromState,
     VehicleModel? selectedVehicle,
-    CollectionMode collectionMode,
   ) {
     final slots = _availableTabs(context);
     if (!slots.contains(_activeTab)) {
@@ -509,9 +484,6 @@ class _DriverHomePageState extends State<DriverHomePage> {
     }
     final pullInHeader =
         _activeTab == _DriverTab.attendance || _activeTab == _DriverTab.profile;
-    // The toggle is only relevant on tabs that actually show trips.
-    final showCollectionToggle =
-        _activeTab == _DriverTab.home || _activeTab == _DriverTab.map;
     final canScan = context.canSeeScreen(AppScreens.driverBins) ||
         context.canSeeScreen(AppScreens.driverHouseholds);
     final activeIndex = slots.indexOf(_activeTab).clamp(0, slots.length - 1);
@@ -535,9 +507,6 @@ class _DriverHomePageState extends State<DriverHomePage> {
               onNotificationsTap: _openNotifications,
               unreadNotificationCount: _unreadNotificationCount,
               collapsed: pullInHeader,
-              showCollectionModeToggle: showCollectionToggle,
-              collectionMode: collectionMode,
-              onCollectionModeChanged: _onCollectionModeChanged,
             ),
             Expanded(
               child: PageTransitionSwitcher(
@@ -753,13 +722,12 @@ class _DriverHomePageState extends State<DriverHomePage> {
         _assignmentError = null;
         _tripError = null;
       });
-      // Re-derive the selection against the current mode, preferring
-      // whatever trip the driver already had selected — see
-      // _applyCollectionModeState's doc comment for why this matters. Without
+      // Re-derive the selection, preferring whatever trip the driver already
+      // had selected — see _applyTripSelection's doc comment. Without
       // it, every refresh above (including a pull-to-refresh gesture) would
       // silently discard the driver's selection and reset to the naive
       // "first trip with collection points" pick.
-      _applyCollectionModeState(CollectionModeStore.mode.value);
+      _applyTripSelection();
     } catch (e) {
       setState(() {
         _loadingCustomers = false;
@@ -774,11 +742,10 @@ class _DriverHomePageState extends State<DriverHomePage> {
 
   /// Build the Map tab's stop lists for [trip].
   ///
-  /// A household/bulk trip has no bins: each assigned household becomes a map
-  /// "customer" pin, and [_computeRoute] turns those into an optimised
-  /// multi-stop route from the driver. There are no numbered bin trip-stops.
-  /// A bin trip keeps the collection-point behaviour (each point is both a
-  /// customer pin and a numbered [_TripPlannedStop]).
+  /// A trip can hold households, bulk generators and bins together, so both
+  /// kinds are drawn. Each household becomes a map "customer" pin (on a
+  /// household-only trip [_computeRoute] turns those into an optimised route);
+  /// each bin collection point is both a pin and a numbered [_TripPlannedStop].
   (List<_DriverAssignmentStop>, List<_TripPlannedStop>) _buildMapStopsForTrip(
       OperatorTripToday? trip) {
     final stops = <_DriverAssignmentStop>[];
@@ -787,7 +754,7 @@ class _DriverHomePageState extends State<DriverHomePage> {
 
     final detail = trip.toHistoryDetail();
 
-    if (trip.isHousehold) {
+    if (trip.hasHouseholds) {
       final households = [...trip.householdCollections]
         ..sort((a, b) => a.sequence.compareTo(b.sequence));
       for (final h in households) {
@@ -802,7 +769,7 @@ class _DriverHomePageState extends State<DriverHomePage> {
                 ? h.address!
                 : detail.summary.areaName,
             customerName: h.customerName,
-            assignmentType: 'household_collection',
+            assignmentType: h.isBulk ? 'Bulk waste' : 'Household',
             shift: detail.summary.scheduledTime ?? 'scheduled',
             location: location,
             sequence: h.sequence,
@@ -812,7 +779,6 @@ class _DriverHomePageState extends State<DriverHomePage> {
           ),
         );
       }
-      return (stops, tripStops);
     }
 
     for (final cp in detail.collectionPoints) {
@@ -1023,7 +989,7 @@ class _DriverHomePageState extends State<DriverHomePage> {
           trips: _visibleTodayTrips,
           serviceNotices: _serviceNotices,
           closedTripCount:
-              _closedTripCountForMode(CollectionModeStore.mode.value),
+              _closedTripCount(),
           loading: _loadingTrip,
           error: _tripError,
           onRefresh: _loadAssignmentsForDriver,
@@ -1128,9 +1094,9 @@ class _DriverHomePageState extends State<DriverHomePage> {
   ///   • Bin QR — validate a bin against today's trip, then weight entry.
   ///   • Household — scan a customer QR, then wet/dry/mixed weighment.
   ///
-  /// The currently selected trip's own kind decides which flow opens — no
-  /// separate mode switch. Most drivers only ever have bin trips; a driver
-  /// who does have a household trip selected gets the household flow.
+  /// The selected trip's stops decide which flow opens. A trip holding both
+  /// bins and households asks which one; households created without a QR are
+  /// collected by tapping them in the list, so they never need the camera.
   Future<void> _openScanner() async {
     // The floating scan button is reachable from anywhere, including while a
     // locked trip is the selected card. Scanning it would come back from the
@@ -1147,13 +1113,88 @@ class _DriverHomePageState extends State<DriverHomePage> {
       return;
     }
 
-    if (!selected.isHousehold) {
-      final result = await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const OperatorTripScanScreen()),
-      );
-      if (!mounted) return;
-      if (result != null) await _loadAssignmentsForDriver();
+    // Only the first page of households is in hand; if none of those has a
+    // QR, assume the rest are the same count-only kind.
+    final loaded = selected.householdCollections;
+    final householdsScannable = selected.hasHouseholds &&
+        (loaded.isEmpty || loaded.any((h) => !h.isWithoutQr));
+
+    if (selected.hasBins && householdsScannable) {
+      final choice = await _chooseScanKind();
+      if (!mounted || choice == null) return;
+      if (choice == _ScanKind.bin) {
+        await _scanBin();
+      } else {
+        await _scanHousehold(selected);
+      }
+    } else if (selected.hasBins) {
+      await _scanBin();
+    } else if (householdsScannable) {
+      await _scanHousehold(selected);
     } else {
+      AppFlash.info(
+        context,
+        'These households have no QR. Tap a household in the list to collect.',
+      );
+    }
+  }
+
+  Future<_ScanKind?> _chooseScanKind() {
+    return showModalBottomSheet<_ScanKind>(
+      context: context,
+      backgroundColor: CaptainTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'What are you scanning?',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: CaptainTheme.strongText,
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ScanChoiceTile(
+                icon: Icons.delete_outline_rounded,
+                color: CaptainTheme.accent,
+                title: 'Scan bin',
+                subtitle: 'Bin QR at a collection point',
+                onTap: () => Navigator.of(sheetContext).pop(_ScanKind.bin),
+              ),
+              const SizedBox(height: 10),
+              _ScanChoiceTile(
+                icon: Icons.home_work_rounded,
+                color: CaptainTheme.success,
+                title: 'Scan house',
+                subtitle: 'Household or bulk generator QR',
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_ScanKind.household),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _scanBin() async {
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const OperatorTripScanScreen()),
+    );
+    if (!mounted) return;
+    if (result != null) await _loadAssignmentsForDriver();
+  }
+
+  Future<void> _scanHousehold(OperatorTripToday selected) async {
+    {
       final householdAssignmentId = selected.assignmentUniqueId;
       final householdStatuses = <String, String>{
         for (final stop in selected.householdCollections)
@@ -1187,6 +1228,8 @@ class _DriverHomePageState extends State<DriverHomePage> {
     });
   }
 }
+
+enum _ScanKind { bin, household }
 
 /// One option row in the Scan chooser sheet — big tap target, icon plate,
 /// title + one-line explanation.

@@ -136,7 +136,10 @@ class _RetripRow extends StatelessWidget {
             Text(
               [
                 request.assignmentUniqueId,
-                request.isHousehold ? 'Households' : 'Collection points',
+                request.livePendingBins.isNotEmpty &&
+                        request.livePendingHouseholds.isNotEmpty
+                    ? 'Stops'
+                    : (request.isHousehold ? 'Households' : 'Collection points'),
                 if (request.vehicleNo.isNotEmpty) request.vehicleNo,
               ].join(' · '),
               style: const TextStyle(

@@ -617,7 +617,7 @@ class _HouseholdCard extends StatelessWidget {
                     BoxDecoration(color: statusColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              Expanded(
+              Flexible(
                 child: Text(
                   item.name,
                   maxLines: 1,
@@ -629,6 +629,16 @@ class _HouseholdCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (item.isBulkGenerator) ...[
+                const SizedBox(width: 6),
+                const _KindBadge(label: 'Bulk', color: SupervisorTheme.warning),
+              ],
+              if (item.isWithoutQr) ...[
+                const SizedBox(width: 6),
+                const _KindBadge(
+                    label: 'No QR', color: SupervisorTheme.mutedText),
+              ],
+              const Spacer(),
               if (onShowQr != null) ...[
                 const SizedBox(width: 8),
                 InkWell(
@@ -889,4 +899,32 @@ String _resolveMediaUrl(String path) {
   if (clean.startsWith('http')) return clean;
   if (clean.startsWith('/')) return '$kOperatorProfileBaseUrl$clean';
   return '$kOperatorProfileBaseUrl/media/$clean';
+}
+
+/// "Bulk" / "No QR" tag beside a household's name.
+class _KindBadge extends StatelessWidget {
+  const _KindBadge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
+    );
+  }
 }

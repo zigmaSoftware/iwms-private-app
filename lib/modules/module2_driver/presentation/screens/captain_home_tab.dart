@@ -382,30 +382,40 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
               _LockedTripBanner(blocker: blocker),
               const SizedBox(height: 16),
             ],
-            // Household / bulk trips collect customers directly (no bins), so
-            // show the household list instead of the bin route + collection points.
-            if (t.isHousehold) ...[
-              _SectionTitle(
-                title: 'Households',
-                trailing: '${t.progress.resolved}/${t.progress.total} done',
-              ),
-              const SizedBox(height: 10),
-              _HouseholdTimeline(
-                key: _householdTimelineKey,
-                trip: t,
-                onChanged: widget.onRefresh,
-                locked: stopsInert,
-              ),
-            ] else ...[
+            // A trip can hold bins, households and bulk generators together:
+            // show a section for each kind it has, each with its own count.
+            if (t.hasBins) ...[
               CollectionProgressMeter(collectionPoints: t.collectionPoints),
               const SizedBox(height: 16),
               _SectionTitle(
                 title: 'Collection points',
-                trailing: '${t.progress.resolved}/${t.progress.total} done',
+                trailing: _doneLabel(
+                  t.progress.bins?.resolved ?? t.progress.resolved,
+                  t.progress.binTotalOr(t.progress.total),
+                ),
               ),
               const SizedBox(height: 10),
               _StopsTimeline(
                 key: _binTimelineKey,
+                trip: t,
+                onChanged: widget.onRefresh,
+                locked: stopsInert,
+              ),
+            ],
+            if (t.hasBins && t.hasHouseholds) const SizedBox(height: 20),
+            if (t.hasHouseholds) ...[
+              _SectionTitle(
+                title: t.progress.bulkTotal > 0
+                    ? 'Households and bulk generators'
+                    : 'Households',
+                trailing: _doneLabel(
+                  t.progress.households?.resolved ?? t.progress.resolved,
+                  t.progress.householdTotalOr(t.progress.total),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _HouseholdTimeline(
+                key: _householdTimelineKey,
                 trip: t,
                 onChanged: widget.onRefresh,
                 locked: stopsInert,
@@ -416,6 +426,8 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
       ),
     );
   }
+
+  String _doneLabel(int resolved, int total) => '$resolved/$total done';
 
   /// Content-sized horizontal carousel.
   ///
@@ -809,14 +821,27 @@ class _CollectionTypePill extends StatelessWidget {
   const _CollectionTypePill({
     required this.collectionType,
     required this.compact,
+    this.mixedLabel,
   });
 
   final String? collectionType;
   final bool compact;
 
+  /// Set when the trip holds more than one kind of stop ("Bin + Household");
+  /// overrides the single-type label.
+  final String? mixedLabel;
+
   @override
   Widget build(BuildContext context) {
-    final style = _styleFor(collectionType);
+    final mixed = mixedLabel;
+    final style = mixed != null && mixed.isNotEmpty
+        ? _CollectionBadgeStyle(
+            label: mixed,
+            compactLabel: mixed,
+            background: const Color(0xFFEDE9FE),
+            foreground: const Color(0xFF5B21B6),
+          )
+        : _styleFor(collectionType);
     if (style.label == null) return const SizedBox.shrink();
 
     final label = compact ? style.compactLabel : style.label;
@@ -1204,6 +1229,9 @@ class _TripHeroCard extends StatelessWidget {
                           flex: 3,
                           child: _CollectionTypePill(
                             collectionType: trip.collectionType,
+                            mixedLabel: trip.assignmentTypeLabel.contains('+')
+                                ? trip.assignmentTypeLabel
+                                : null,
                             compact: narrow,
                           ),
                         ),
@@ -1660,7 +1688,7 @@ class _StopsTimelineState extends State<_StopsTimeline> {
   @override
   void initState() {
     super.initState();
-    _hasMore = widget.trip.progress.total > widget.trip.collectionPoints.length;
+    _hasMore = widget.trip.progress.binTotalOr(widget.trip.progress.total) > widget.trip.collectionPoints.length;
   }
 
   @override
@@ -1671,7 +1699,7 @@ class _StopsTimelineState extends State<_StopsTimeline> {
       // replacing this one) — start over.
       _extra.clear();
       _hasMore =
-          widget.trip.progress.total > widget.trip.collectionPoints.length;
+          widget.trip.progress.binTotalOr(widget.trip.progress.total) > widget.trip.collectionPoints.length;
       return;
     }
     // Same trip refreshed (e.g. after a scan): the embedded first page may
@@ -1682,7 +1710,7 @@ class _StopsTimelineState extends State<_StopsTimeline> {
     // "everything's already loaded" either way — recomputing here just keeps
     // the loader from spinning forever on a trip that shrank).
     final loaded = widget.trip.collectionPoints.length + _extra.length;
-    if (loaded >= widget.trip.progress.total) _hasMore = false;
+    if (loaded >= widget.trip.progress.binTotalOr(widget.trip.progress.total)) _hasMore = false;
   }
 
   /// Fetches the next page and appends it. Safe to call repeatedly — a
@@ -2082,7 +2110,7 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
   void initState() {
     super.initState();
     _hasMore =
-        widget.trip.progress.total > widget.trip.householdCollections.length;
+        widget.trip.progress.householdTotalOr(widget.trip.progress.total) > widget.trip.householdCollections.length;
   }
 
   @override
@@ -2091,11 +2119,11 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
     if (oldWidget.trip.assignmentUniqueId != widget.trip.assignmentUniqueId) {
       _extra.clear();
       _hasMore =
-          widget.trip.progress.total > widget.trip.householdCollections.length;
+          widget.trip.progress.householdTotalOr(widget.trip.progress.total) > widget.trip.householdCollections.length;
       return;
     }
     final loaded = widget.trip.householdCollections.length + _extra.length;
-    if (loaded >= widget.trip.progress.total) _hasMore = false;
+    if (loaded >= widget.trip.progress.householdTotalOr(widget.trip.progress.total)) _hasMore = false;
   }
 
   /// See [_StopsTimelineState.loadMore] — identical shape, household side.
@@ -2305,15 +2333,35 @@ class _HouseholdTile extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            stop.customerName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: CaptainTheme.strongText,
-                            ),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  stop.customerName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: CaptainTheme.strongText,
+                                  ),
+                                ),
+                              ),
+                              if (stop.isBulk) ...[
+                                const SizedBox(width: 6),
+                                _StopKindBadge(
+                                  label: 'Bulk',
+                                  color: CaptainTheme.gold,
+                                ),
+                              ],
+                              if (stop.isWithoutQr) ...[
+                                const SizedBox(width: 6),
+                                _StopKindBadge(
+                                  label: 'No QR',
+                                  color: CaptainTheme.mutedText,
+                                ),
+                              ],
+                            ],
                           ),
                           const SizedBox(height: 3),
                           Text(
@@ -2618,6 +2666,36 @@ class _CustomerHomeBadge extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+/// Small outlined tag on a household row: "Bulk" for a bulk waste generator,
+/// "No QR" for a count-only customer collected by tapping the row.
+class _StopKindBadge extends StatelessWidget {
+  const _StopKindBadge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
       ),
     );
   }

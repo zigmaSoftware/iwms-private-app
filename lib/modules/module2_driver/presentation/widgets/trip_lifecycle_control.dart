@@ -108,9 +108,12 @@ class _TripLifecycleControlState extends State<TripLifecycleControl> {
       await widget.onChanged();
     } on OperatorTripException catch (e) {
       if (mounted) AppFlash.error(context, _friendlyMessage(e));
-      // The vehicle went into breakdown since the last refresh — reload so
-      // the card shows the breakdown banner instead of Start.
-      if (e.code == 'VEHICLE_BREAKDOWN') await widget.onChanged();
+      // The vehicle went into breakdown, another trip is running, or the trip
+      // expired since the last refresh — reload so the card shows why.
+      if (const {'VEHICLE_BREAKDOWN', 'TRIP_BLOCKED', 'TRIP_EXPIRED'}
+          .contains(e.code)) {
+        await widget.onChanged();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -232,6 +235,10 @@ String _friendlyMessage(OperatorTripException e) {
       return 'This trip is not assigned to you today.';
     case 'VEHICLE_BREAKDOWN':
       return 'This vehicle is under breakdown. Contact your supervisor.';
+    case 'TRIP_BLOCKED':
+      return e.message.isEmpty ? 'End your current trip first.' : e.message;
+    case 'TRIP_EXPIRED':
+      return 'This trip expired at the end of its day. It can no longer be started.';
     default:
       return e.message.isEmpty ? 'Could not update the trip.' : e.message;
   }

@@ -223,12 +223,11 @@ class OperatorTripCollectionPoint {
       statusReason: json['status_reason']?.toString(),
       collectedAt: _parseDate(json['collected_at']),
       collectedWeightKg: _parseDouble(json['collected_weight_kg']),
-      collectionPoint: OperatorTripCollectionPointBrief.fromJson(
-        Map<String, dynamic>.from(json['collection_point'] as Map),
-      ),
-      bin: OperatorTripBinBrief.fromJson(
-        Map<String, dynamic>.from(json['bin'] as Map),
-      ),
+      // A stop with no bin (or a missing collection point) must not fail the
+      // whole trip list: it parses to empty briefs and simply can't be scanned.
+      collectionPoint:
+          OperatorTripCollectionPointBrief.fromJson(_asMap(json['collection_point'])),
+      bin: OperatorTripBinBrief.fromJson(_asMap(json['bin'])),
     );
   }
 }
@@ -305,6 +304,19 @@ class OperatorTripHouseholdStop {
   final DateTime? customerAvailableAt;
   final String? customerAvailableNote;
 
+  /// household_collection or bulk_waste_collection — a trip can mix both.
+  final String? collectionType;
+
+  /// Bulk waste generator (hotel, market…): badged on the stop.
+  final bool isBulk;
+
+  /// Count-only customer created without a QR: collected by tapping the stop,
+  /// never by scanning.
+  final bool isWithoutQr;
+
+  /// Waste streams saved against this customer (`customer.waste_types`).
+  final List<String> wasteTypeNames;
+
   /// Still waiting for the crew and the customer says they're home.
   bool get customerWaiting =>
       customerAvailableAt != null &&
@@ -330,6 +342,10 @@ class OperatorTripHouseholdStop {
     this.collectionImageUrl,
     this.customerAvailableAt,
     this.customerAvailableNote,
+    this.collectionType,
+    this.isBulk = false,
+    this.isWithoutQr = false,
+    this.wasteTypeNames = const [],
   });
 
   factory OperatorTripHouseholdStop.fromJson(Map<String, dynamic> json) {
@@ -358,6 +374,37 @@ class OperatorTripHouseholdStop {
       collectionImageUrl: json['collection_image_url']?.toString(),
       customerAvailableAt: _parseDate(json['customer_available_at']),
       customerAvailableNote: json['customer_available_note']?.toString(),
+      collectionType: json['collection_type']?.toString(),
+      isBulk: json['collection_type']?.toString() == 'bulk_waste_collection' ||
+          customer['is_bulkwaste_generator'] == true,
+      isWithoutQr: customer['is_without_qr'] == true,
+      wasteTypeNames: (customer['waste_types'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => e['waste_type_name']?.toString().trim() ?? '')
+          .where((name) => name.isNotEmpty)
+          .toList(),
+    );
+  }
+}
+
+/// Counts for one stop list (bins or households) on a trip.
+class OperatorTripStopCounts {
+  final int total;
+  final int collected;
+  final int resolved;
+
+  const OperatorTripStopCounts({
+    required this.total,
+    required this.collected,
+    required this.resolved,
+  });
+
+  static OperatorTripStopCounts? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    return OperatorTripStopCounts(
+      total: _parseInt(raw['total']) ?? 0,
+      collected: _parseInt(raw['collected']) ?? 0,
+      resolved: _parseInt(raw['resolved']) ?? _parseInt(raw['collected']) ?? 0,
     );
   }
 }
@@ -380,13 +427,25 @@ class OperatorTripProgress {
 
   final bool completed;
 
+  /// Per-list counts on a trip that holds both bins and households. Null from
+  /// a backend that predates them — use [binTotalOr] / [householdTotalOr].
+  final OperatorTripStopCounts? bins;
+  final OperatorTripStopCounts? households;
+  final int bulkTotal;
+
   const OperatorTripProgress({
     required this.collected,
     required this.total,
     required this.resolved,
     required this.completed,
     this.postponed = 0,
+    this.bins,
+    this.households,
+    this.bulkTotal = 0,
   });
+
+  static const empty =
+      OperatorTripProgress(collected: 0, total: 0, resolved: 0, completed: false);
 
   factory OperatorTripProgress.fromJson(Map<String, dynamic> json) {
     return OperatorTripProgress(
@@ -396,8 +455,16 @@ class OperatorTripProgress {
           _parseInt(json['resolved']) ?? _parseInt(json['collected']) ?? 0,
       postponed: _parseInt(json['postponed']) ?? 0,
       completed: json['completed'] == true,
+      bins: OperatorTripStopCounts.fromJson(json['bins']),
+      households: OperatorTripStopCounts.fromJson(json['households']),
+      bulkTotal: _parseInt(json['bulk_total']) ?? 0,
     );
   }
+
+  /// Bin-list total, or [fallback] (e.g. the combined total on a bin-only
+  /// trip) when the backend sent no per-list counts.
+  int binTotalOr(int fallback) => bins?.total ?? fallback;
+  int householdTotalOr(int fallback) => households?.total ?? fallback;
 
   double get fraction => total == 0 ? 0.0 : collected / total;
 
@@ -507,6 +574,12 @@ class OperatorTripToday {
   // Top-level zone name from the API (used when ward/panchayat don't have it)
   final String? zoneName;
 
+  /// Which stop types this trip holds (`collection_types`). A trip plan can
+  /// mix bins, households and bulk generators. Null from an older backend.
+  final bool? hasBinStops;
+  final bool? hasHouseholdStops;
+  final bool hasBulkStops;
+
   const OperatorTripToday({
     required this.assignmentUniqueId,
     required this.tripDate,
@@ -532,6 +605,9 @@ class OperatorTripToday {
     this.retripRequest,
     this.crew,
     this.zoneName,
+    this.hasBinStops,
+    this.hasHouseholdStops,
+    this.hasBulkStops = false,
   });
 
   /// Zone name for display — checks ward, then panchayat, then top-level zone.
@@ -567,17 +643,36 @@ class OperatorTripToday {
         retripRequest: retripRequest,
         crew: crew,
         zoneName: zoneName,
+        hasBinStops: hasBinStops,
+        hasHouseholdStops: hasHouseholdStops,
+        hasBulkStops: hasBulkStops,
       );
 
   /// Display name for the trip's service area (ward, falling back to
   /// panchayat for older trips created before ward assignment existed).
   String get areaName => ward?.name ?? panchayat?.name ?? '—';
 
-  /// True for household / bulk-waste trips, which collect customers directly
-  /// (no bins). Drives the adaptive list on the driver home.
-  bool get isHousehold =>
-      collectionType == 'household_collection' ||
-      collectionType == 'bulk_waste_collection';
+  /// The trip holds bin stops. From `collection_types` when sent; otherwise
+  /// from the stops in hand or the plan's default type (older backend).
+  bool get hasBins =>
+      hasBinStops ??
+      (collectionPoints.isNotEmpty || collectionType == 'bin_collection');
+
+  /// The trip holds household or bulk-generator stops.
+  bool get hasHouseholds =>
+      (hasHouseholdStops ?? false) ||
+      hasBulkStops ||
+      householdCollections.isNotEmpty ||
+      (hasHouseholdStops == null &&
+          (collectionType == 'household_collection' ||
+              collectionType == 'bulk_waste_collection'));
+
+  /// Both kinds of stop on one trip.
+  bool get isMixed => hasBins && hasHouseholds;
+
+  /// Household-only trip (no bins). A mixed trip is NOT household-only; use
+  /// [hasHouseholds] to ask whether it has any household stops.
+  bool get isHousehold => hasHouseholds && !hasBins;
 
   /// No work left on this trip: every stop resolved (collected or not
   /// available), or the backend already marked the assignment Completed.
@@ -601,7 +696,11 @@ class OperatorTripToday {
   /// resolved but the driver has not pressed "End Trip" yet, and such a trip
   /// MUST stay on the carousel — hiding it would strip the driver of the only
   /// control that can close it.
-  bool get isClosed => status.toLowerCase() == 'completed';
+  bool get isClosed =>
+      status.toLowerCase() == 'completed' || isExpired;
+
+  /// Left unfinished past its service day; the backend closed it as Expired.
+  bool get isExpired => status.toLowerCase() == 'expired';
 
   /// Scheduled or In Progress — the only trips a driver can report a
   /// breakdown or delay on. Completed and Cancelled ones are history.
@@ -629,26 +728,34 @@ class OperatorTripToday {
     return '${parts[0].padLeft(2, '0')}:${parts[1].padLeft(2, '0')}';
   }
 
+  /// "Bin", "Household", "Bin + Household", "Household + Bulk Waste"…
+  /// built from the stop types this trip actually holds.
   String get assignmentTypeLabel {
-    switch (collectionType) {
-      case 'household_collection':
-        return 'Household';
-      case 'bulk_waste_collection':
-        return 'Bulk Waste';
-      case 'bin_collection':
-        return 'Bin';
-      default:
-        return '';
-    }
+    final hasPlainHouseholds = (hasHouseholdStops ?? false) ||
+        householdCollections.any((h) => !h.isBulk) ||
+        (hasHouseholdStops == null && collectionType == 'household_collection');
+    final hasBulk = hasBulkStops ||
+        householdCollections.any((h) => h.isBulk) ||
+        (hasHouseholdStops == null && collectionType == 'bulk_waste_collection');
+    final parts = [
+      if (hasBins) 'Bin',
+      if (hasPlainHouseholds) 'Household',
+      if (hasBulk) 'Bulk Waste',
+    ];
+    return parts.join(' + ');
   }
 
-  /// Total weight collected so far, summed from the per-collection-point
-  /// weights in today's payload. `my-trip-today` doesn't ship an aggregate
-  /// total, but each collected CP carries `collected_weight_kg`, so we derive
-  /// it here to match the history summary shape.
-  double get totalCollectedWeightKg => collectionPoints.fold<double>(
+  /// Total weight collected so far, summed from the per-stop weights in
+  /// today's payload (bins and households alike). `my-trip-today` doesn't ship
+  /// an aggregate total, so we derive it to match the history summary shape.
+  double get totalCollectedWeightKg =>
+      collectionPoints.fold<double>(
         0.0,
         (sum, cp) => sum + (cp.collectedWeightKg ?? 0.0),
+      ) +
+      householdCollections.fold<double>(
+        0.0,
+        (sum, h) => sum + (h.collectedWeightKg ?? 0.0),
       );
 
   /// Adapt today's single-trip payload into the history *summary* shape the
@@ -732,9 +839,9 @@ class OperatorTripToday {
               Map<String, dynamic>.from(json['trip_plan'] as Map),
             )
           : null,
-      progress: OperatorTripProgress.fromJson(
-        Map<String, dynamic>.from(json['progress'] as Map),
-      ),
+      progress: json['progress'] is Map
+          ? OperatorTripProgress.fromJson(_asMap(json['progress']))
+          : OperatorTripProgress.empty,
       distanceMeters: _parseDouble(json['distance_meters']) ?? 0,
       durationSeconds: _parseDouble(json['duration_seconds']) ?? 0,
       routeGeojson: json['route_geojson'] is Map
@@ -742,8 +849,9 @@ class OperatorTripToday {
           : null,
       vehicleStart: _parseCoordinatePair(json['vehicle_start']),
       collectionPoints: (json['collection_points'] as List? ?? [])
+          .whereType<Map>()
           .map((e) => OperatorTripCollectionPoint.fromJson(
-                Map<String, dynamic>.from(e as Map),
+                Map<String, dynamic>.from(e),
               ))
           .toList(),
       crew: json['crew'] is Map
@@ -754,6 +862,14 @@ class OperatorTripToday {
       zoneName: json['zone'] is Map
           ? (json['zone'] as Map)['zone_name']?.toString()
           : json['zone_name']?.toString(),
+      hasBinStops: json['collection_types'] is Map
+          ? (json['collection_types'] as Map)['has_bin'] == true
+          : null,
+      hasHouseholdStops: json['collection_types'] is Map
+          ? (json['collection_types'] as Map)['has_household'] == true
+          : null,
+      hasBulkStops: json['collection_types'] is Map &&
+          (json['collection_types'] as Map)['has_bulk'] == true,
     );
   }
 }
@@ -1160,6 +1276,7 @@ class OperatorTripHistorySummary {
   String get areaName => ward?.name ?? panchayat?.name ?? '—';
 
   bool get isCompleted => status.toLowerCase() == 'completed';
+  bool get isExpired => status.toLowerCase() == 'expired';
   bool get isInProgress => status.toLowerCase() == 'in progress';
   bool get isScheduled => status.toLowerCase() == 'scheduled';
   bool get isCancelled => status.toLowerCase() == 'cancelled';
@@ -1229,9 +1346,9 @@ class OperatorTripHistorySummary {
       // Backend now sends `waste_types` (plural list); resolve handles both
       // that and the legacy singular `waste_type`, never crashing on null.
       wasteType: OperatorTripWasteType.resolve(json),
-      progress: OperatorTripProgress.fromJson(
-        Map<String, dynamic>.from(json['progress'] as Map),
-      ),
+      progress: json['progress'] is Map
+          ? OperatorTripProgress.fromJson(_asMap(json['progress']))
+          : OperatorTripProgress.empty,
       totalWeightKg: _parseDouble(json['total_weight_kg']) ?? 0.0,
     );
   }
@@ -1321,6 +1438,9 @@ class OperatorTripHistoryDetail {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+Map<String, dynamic> _asMap(dynamic value) =>
+    value is Map ? Map<String, dynamic>.from(value) : const <String, dynamic>{};
 
 double? _parseDouble(dynamic value) {
   if (value == null) return null;
