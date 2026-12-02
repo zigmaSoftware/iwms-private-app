@@ -5,11 +5,10 @@ import 'package:iwms_private_app/core/network/authorized_dio.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/captain_theme.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/screens/attendance/profile.dart';
 
-/// Captain header — a minimal identity bar.
+/// Captain identity and actions shown directly on the page canvas.
 ///
-/// Redesigned to the Captain look: a slim royal-navy gradient strip carrying
-/// only the essentials — a tappable avatar (doubles as the face-registration
-/// entry point), the driver's name, and a logout affordance. The old
+/// Carries only the essentials — a tappable avatar (doubles as the
+/// face-registration entry point), the driver's name, and a logout affordance. The old
 /// "Good morning" greeting, designation line and ID badge were dropped to keep
 /// it clean and give the screen below more room.
 ///
@@ -138,49 +137,28 @@ class _DriverHeaderState extends State<DriverHeader> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
+    return AnimatedPadding(
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeInOutCubic,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: CaptainTheme.headerGradient,
-        borderRadius: const BorderRadius.only(
-          bottomLeft: Radius.circular(22),
-          bottomRight: Radius.circular(22),
-        ),
-        boxShadow: CaptainTheme.softShadow,
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: AnimatedPadding(
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeInOutCubic,
-          padding: widget.collapsed
-              ? const EdgeInsets.fromLTRB(14, 6, 12, 6)
-              : const EdgeInsets.fromLTRB(16, 12, 14, 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  _buildAvatarButton(compact: widget.collapsed),
-                  const SizedBox(width: 11),
-                  Expanded(child: _buildIdentity(compact: widget.collapsed)),
-                  const SizedBox(width: 8),
-                  if (widget.onNotificationsTap != null) ...[
-                    _notificationsButton(compact: widget.collapsed),
-                    const SizedBox(width: 8),
-                  ],
-                  if (widget.onDangerTap != null) ...[
-                    _dangerButton(compact: widget.collapsed),
-                    const SizedBox(width: 8),
-                  ],
-                  _logoutButton(compact: widget.collapsed),
-                ],
-              ),
-            ],
-          ),
-        ),
+      padding: widget.collapsed
+          ? const EdgeInsets.fromLTRB(14, 6, 12, 6)
+          : const EdgeInsets.fromLTRB(16, 12, 14, 14),
+      child: Row(
+        children: [
+          _buildAvatarButton(compact: widget.collapsed),
+          const SizedBox(width: 11),
+          Expanded(child: _buildIdentity(compact: widget.collapsed)),
+          const SizedBox(width: 8),
+          if (widget.onNotificationsTap != null) ...[
+            _notificationsButton(compact: widget.collapsed),
+            const SizedBox(width: 4),
+          ],
+          if (widget.onDangerTap != null) ...[
+            _dangerButton(compact: widget.collapsed),
+            const SizedBox(width: 4),
+          ],
+          _logoutButton(compact: widget.collapsed),
+        ],
       ),
     );
   }
@@ -198,7 +176,7 @@ class _DriverHeaderState extends State<DriverHeader> {
             'Captain',
             style: TextStyle(
               fontSize: 10.5,
-              color: Colors.white.withValues(alpha: 0.7),
+              color: CaptainTheme.mutedText,
               fontWeight: FontWeight.w700,
               letterSpacing: 1.2,
             ),
@@ -210,7 +188,7 @@ class _DriverHeaderState extends State<DriverHeader> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: compact ? 14 : 18,
-            color: Colors.white,
+            color: CaptainTheme.strongText,
             fontWeight: FontWeight.w800,
             height: 1.1,
           ),
@@ -223,7 +201,7 @@ class _DriverHeaderState extends State<DriverHeader> {
               Icon(
                 Icons.location_on_rounded,
                 size: compact ? 11 : 13,
-                color: Colors.white.withValues(alpha: 0.85),
+                color: CaptainTheme.accent,
               ),
               const SizedBox(width: 3),
               Flexible(
@@ -234,7 +212,7 @@ class _DriverHeaderState extends State<DriverHeader> {
                         text: 'Ward: ',
                         style: TextStyle(
                           fontSize: compact ? 10.5 : 12.5,
-                          color: Colors.white.withValues(alpha: 0.7),
+                          color: CaptainTheme.mutedText,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -242,7 +220,7 @@ class _DriverHeaderState extends State<DriverHeader> {
                         text: location,
                         style: TextStyle(
                           fontSize: compact ? 10.5 : 12.5,
-                          color: Colors.white.withValues(alpha: 0.9),
+                          color: CaptainTheme.strongText,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -268,13 +246,13 @@ class _DriverHeaderState extends State<DriverHeader> {
         clipBehavior: Clip.none,
         children: [
           Material(
-            color: Colors.white.withValues(alpha: 0.12),
+            color: Colors.transparent,
             shape: const CircleBorder(),
             clipBehavior: Clip.antiAlias,
             child: IconButton(
               padding: EdgeInsets.zero,
               icon: Icon(Icons.notifications_none_rounded,
-                  color: Colors.white, size: compact ? 16 : 18),
+                  color: CaptainTheme.strongText, size: compact ? 16 : 18),
               onPressed: widget.onNotificationsTap,
               tooltip: 'Notifications',
             ),
@@ -287,9 +265,9 @@ class _DriverHeaderState extends State<DriverHeader> {
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                 constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                 decoration: BoxDecoration(
-                  color: Colors.redAccent,
+                  color: CaptainTheme.danger,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white, width: 1),
+                  border: Border.all(color: CaptainTheme.background, width: 1),
                 ),
                 child: Text(
                   widget.unreadNotificationCount > 9
@@ -315,16 +293,13 @@ class _DriverHeaderState extends State<DriverHeader> {
       width: d,
       height: d,
       child: Material(
-        color: Colors.white.withValues(alpha: 0.12),
+        color: Colors.transparent,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: IconButton(
           padding: EdgeInsets.zero,
-          icon: Image.asset(
-            'assets/icons/warning.png',
-            width: compact ? 16 : 18,
-            height: compact ? 16 : 18,
-          ),
+          icon: Icon(Icons.warning_amber_rounded,
+              color: CaptainTheme.danger, size: compact ? 16 : 18),
           onPressed: widget.onDangerTap,
           tooltip: 'Report an issue',
         ),
@@ -338,13 +313,13 @@ class _DriverHeaderState extends State<DriverHeader> {
       width: d,
       height: d,
       child: Material(
-        color: Colors.white.withValues(alpha: 0.12),
+        color: Colors.transparent,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: IconButton(
           padding: EdgeInsets.zero,
           icon: Icon(Icons.logout_rounded,
-              color: Colors.white, size: compact ? 16 : 18),
+              color: CaptainTheme.strongText, size: compact ? 16 : 18),
           onPressed: widget.onLogout,
           tooltip: 'Logout',
         ),

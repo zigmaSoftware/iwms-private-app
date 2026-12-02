@@ -1688,7 +1688,8 @@ class _StopsTimelineState extends State<_StopsTimeline> {
   @override
   void initState() {
     super.initState();
-    _hasMore = widget.trip.progress.binTotalOr(widget.trip.progress.total) > widget.trip.collectionPoints.length;
+    _hasMore = widget.trip.progress.binTotalOr(widget.trip.progress.total) >
+        widget.trip.collectionPoints.length;
   }
 
   @override
@@ -1698,8 +1699,8 @@ class _StopsTimelineState extends State<_StopsTimeline> {
       // A genuinely different trip (carousel swipe, or a Re-Trip continuation
       // replacing this one) — start over.
       _extra.clear();
-      _hasMore =
-          widget.trip.progress.binTotalOr(widget.trip.progress.total) > widget.trip.collectionPoints.length;
+      _hasMore = widget.trip.progress.binTotalOr(widget.trip.progress.total) >
+          widget.trip.collectionPoints.length;
       return;
     }
     // Same trip refreshed (e.g. after a scan): the embedded first page may
@@ -1710,7 +1711,8 @@ class _StopsTimelineState extends State<_StopsTimeline> {
     // "everything's already loaded" either way — recomputing here just keeps
     // the loader from spinning forever on a trip that shrank).
     final loaded = widget.trip.collectionPoints.length + _extra.length;
-    if (loaded >= widget.trip.progress.binTotalOr(widget.trip.progress.total)) _hasMore = false;
+    if (loaded >= widget.trip.progress.binTotalOr(widget.trip.progress.total))
+      _hasMore = false;
   }
 
   /// Fetches the next page and appends it. Safe to call repeatedly — a
@@ -2110,7 +2112,8 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
   void initState() {
     super.initState();
     _hasMore =
-        widget.trip.progress.householdTotalOr(widget.trip.progress.total) > widget.trip.householdCollections.length;
+        widget.trip.progress.householdTotalOr(widget.trip.progress.total) >
+            widget.trip.householdCollections.length;
   }
 
   @override
@@ -2119,11 +2122,14 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
     if (oldWidget.trip.assignmentUniqueId != widget.trip.assignmentUniqueId) {
       _extra.clear();
       _hasMore =
-          widget.trip.progress.householdTotalOr(widget.trip.progress.total) > widget.trip.householdCollections.length;
+          widget.trip.progress.householdTotalOr(widget.trip.progress.total) >
+              widget.trip.householdCollections.length;
       return;
     }
     final loaded = widget.trip.householdCollections.length + _extra.length;
-    if (loaded >= widget.trip.progress.householdTotalOr(widget.trip.progress.total)) _hasMore = false;
+    if (loaded >=
+        widget.trip.progress.householdTotalOr(widget.trip.progress.total))
+      _hasMore = false;
   }
 
   /// See [_StopsTimelineState.loadMore] — identical shape, household side.
@@ -2670,7 +2676,6 @@ class _CustomerHomeBadge extends StatelessWidget {
     );
   }
 }
-
 
 /// Small outlined tag on a household row: "Bulk" for a bulk waste generator,
 /// "No QR" for a count-only customer collected by tapping the row.

@@ -76,7 +76,7 @@ class _SupervisorFaceRegisterScreenState
     // Never throws (see FaceConfigRepository.load) and never blocks the
     // camera: a backend that can't be reached just leaves the permissive
     // fallback in place, exactly as attendance behaved before this existed.
-    final config = await FaceConfigRepository().load();
+    final config = await FaceConfigRepository().load(refresh: true);
     if (mounted) setState(() => _faceConfig = config);
   }
 
@@ -172,18 +172,23 @@ class _SupervisorFaceRegisterScreenState
     final controller = _controller;
     if (_busy || controller == null || !controller.value.isInitialized) return;
 
-    // The server already told us its face engine is down or misconfigured, so
-    // say that now rather than after the user has taken a selfie and waited
-    // for an upload that was always going to fail.
-    if (!_faceConfig.ready) {
-      _snack(_faceConfig.reason?.trim().isNotEmpty == true
-          ? _faceConfig.reason!
-          : 'Face registration is unavailable right now. Please try again later.');
-      return;
-    }
-
     setState(() => _busy = true);
     try {
+      // Re-check an earlier unavailable result. The backend may have been
+      // repaired while this camera screen stayed open, and the repository's
+      // normal cached value must not keep registration blocked afterwards.
+      if (!_faceConfig.ready) {
+        final refreshed = await FaceConfigRepository().load(refresh: true);
+        if (!mounted) return;
+        setState(() => _faceConfig = refreshed);
+        if (!refreshed.ready) {
+          _snack(refreshed.reason?.trim().isNotEmpty == true
+              ? refreshed.reason!
+              : 'Face registration is unavailable right now. Please try again later.');
+          return;
+        }
+      }
+
       final shot = await controller.takePicture();
       final image = await _compress(shot);
 

@@ -1,0 +1,874 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Captain Redesign Demo</title>
+<style>
+/* ── Captain 2 design tokens ─────────────────────────────────────────── */
+:root {
+  --ink:#0F172A; --ink-muted:#475569; --surface:#FFFFFF; --canvas:#F4F6F9; --line:#E2E8F0;
+  --brand:#0B6E4F; --brand-soft:#E3F2EC; --next:#2563EB; --next-soft:#E8EFFE;
+  --done:#16A34A; --done-soft:#E7F6EC; --later:#D97706; --later-soft:#FDF1DF;
+  --problem:#DC2626; --problem-soft:#FDECEC; --grey:#94A3B8; --grey-soft:#EEF1F5;
+  --shadow:0 1px 2px rgba(15,23,42,.06),0 4px 12px rgba(15,23,42,.06);
+  --r-ctl:12px; --r-card:16px; --r-sheet:24px;
+  --page:#E9EDF2; --panel:#FFFFFF; --panel-ink:#0F172A;
+}
+.dark {
+  --ink:#F1F5F9; --ink-muted:#A3B1C2; --surface:#151B23; --canvas:#0B0F14; --line:#263040;
+  --brand:#22A37A; --brand-soft:#123A2E; --next:#5B8DF6; --next-soft:#16233F;
+  --done:#34C46A; --done-soft:#123224; --later:#F0A63A; --later-soft:#3A2A12;
+  --problem:#F26B6B; --problem-soft:#3A1717; --grey:#64748B; --grey-soft:#1C2430;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 16px rgba(0,0,0,.35);
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:"Segoe UI",Roboto,"Noto Sans Tamil","Noto Sans Devanagari",system-ui,sans-serif;
+  background:var(--page); color:var(--panel-ink); min-height:100vh; }
+button { font:inherit; cursor:pointer; border:none; background:none; color:inherit; }
+svg.i { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+
+/* ── Page layout: notes panel + phone ────────────────────────────────── */
+.wrap { display:flex; gap:40px; justify-content:center; align-items:flex-start; padding:32px 16px; flex-wrap:wrap; }
+.panel { width:340px; background:var(--panel); border-radius:20px; padding:24px; box-shadow:0 2px 12px rgba(15,23,42,.08); }
+.panel h1 { font-size:22px; line-height:1.2; margin-bottom:6px; }
+.panel p { font-size:14px; color:#475569; line-height:1.5; margin-bottom:12px; }
+.panel h3 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:#64748B; margin:18px 0 8px; }
+.seg { display:flex; background:#EEF1F5; border-radius:12px; padding:4px; gap:4px; }
+.seg button { flex:1; padding:10px 6px; border-radius:9px; font-size:14px; font-weight:600; color:#475569; }
+.seg button.on { background:#fff; color:#0F172A; box-shadow:0 1px 3px rgba(15,23,42,.12); }
+.presets button { display:block; width:100%; text-align:left; padding:10px 12px; border:1px solid #E2E8F0; border-radius:12px; margin-bottom:8px; font-size:14px; }
+.presets button:hover { border-color:#0B6E4F; }
+.swatches { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; }
+.swatches div { height:34px; border-radius:8px; font-size:10px; color:#fff; display:flex; align-items:flex-end; padding:3px 5px; }
+.notes li { font-size:13.5px; color:#334155; margin:0 0 6px 18px; line-height:1.45; }
+
+.phone { width:376px; height:796px; border-radius:46px; background:#0B0F14; padding:8px; box-shadow:0 20px 60px rgba(15,23,42,.25); flex:none; }
+.screen { position:relative; width:100%; height:100%; border-radius:38px; overflow:hidden; background:var(--canvas); color:var(--ink); display:flex; flex-direction:column; }
+.statusbar { height:30px; display:flex; justify-content:space-between; align-items:center; padding:0 22px; font-size:13px; font-weight:600; color:var(--ink); flex:none; }
+
+/* ── App chrome ──────────────────────────────────────────────────────── */
+.topbar { display:flex; align-items:center; gap:12px; padding:6px 16px 10px; flex:none; }
+.avatar { width:44px; height:44px; border-radius:50%; background:var(--brand); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:16px; position:relative; flex:none; }
+.avatar .dot { position:absolute; right:0; bottom:0; width:12px; height:12px; border-radius:50%; background:var(--done); border:2px solid var(--canvas); }
+.who { flex:1; min-width:0; }
+.who b { display:block; font-size:16px; }
+.who span { font-size:13px; color:var(--ink-muted); }
+.iconbtn { width:48px; height:48px; border-radius:14px; display:flex; align-items:center; justify-content:center; position:relative; color:var(--ink); }
+.iconbtn:active { background:var(--grey-soft); }
+.badge { position:absolute; top:6px; right:6px; min-width:18px; height:18px; border-radius:9px; background:var(--problem); color:#fff; font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center; padding:0 4px; }
+
+.content { flex:1; overflow-y:auto; padding:0 16px 110px; scrollbar-width:none; }
+.content::-webkit-scrollbar { display:none; }
+
+.nav { position:absolute; left:0; right:0; bottom:0; height:84px; background:var(--surface); border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 1fr 84px 1fr 1fr; align-items:center; padding-bottom:14px; }
+.nav button { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:13px; font-weight:600; color:var(--ink-muted); height:60px; justify-content:center; }
+.nav button.on { color:var(--brand); }
+.scanfab { width:64px !important; height:64px !important; border-radius:50%; background:var(--brand) !important; color:#fff !important; margin:-34px auto 0; box-shadow:0 6px 16px rgba(11,110,79,.35); justify-self:center; }
+.scanfab svg { width:30px; height:30px; }
+
+/* ── Cards ───────────────────────────────────────────────────────────── */
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-card); box-shadow:var(--shadow); padding:16px; margin-bottom:12px; }
+.switcher { display:flex; gap:8px; margin-bottom:12px; }
+.switcher button { flex:1; min-height:52px; border-radius:var(--r-ctl); border:1.5px solid var(--line); background:var(--surface); display:flex; align-items:center; justify-content:center; gap:6px; font-size:14px; font-weight:600; color:var(--ink-muted); }
+.switcher button.on { border-color:var(--brand); color:var(--brand); background:var(--brand-soft); }
+.switcher svg { width:18px; height:18px; }
+
+.trip-top { display:flex; align-items:center; gap:14px; }
+.plate { display:inline-flex; align-items:center; gap:6px; border:2px solid var(--ink); border-radius:8px; padding:3px 8px; font-weight:700; font-size:15px; letter-spacing:.04em; background:#FDE68A; color:#0F172A; }
+.dark .plate { border-color:#FDE68A; }
+.trip-meta { flex:1; min-width:0; }
+.trip-meta .line2 { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+.chip { display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 10px; border-radius:15px; font-size:13px; font-weight:600; background:var(--grey-soft); color:var(--ink); }
+.chip svg { width:16px; height:16px; }
+.chip.done { background:var(--done-soft); color:var(--done); }
+.chip.later { background:var(--later-soft); color:var(--later); }
+.chip.problem { background:var(--problem-soft); color:var(--problem); }
+.chip.next { background:var(--next-soft); color:var(--next); }
+.ring { position:relative; width:84px; height:84px; flex:none; }
+.ring svg { width:84px; height:84px; transform:rotate(-90deg); }
+.ring .num { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.ring .num b { font-size:22px; line-height:1; }
+.ring .num span { font-size:13px; color:var(--ink-muted); margin-top:2px; }
+
+.primary { width:100%; min-height:56px; border-radius:var(--r-ctl); background:var(--brand); color:#fff; font-size:18px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:10px; margin-top:16px; }
+.primary.danger { background:var(--problem); }
+.primary:disabled { background:var(--grey); }
+.textbtn { display:block; margin:10px auto 0; min-height:44px; padding:0 16px; font-size:15px; font-weight:600; color:var(--problem); }
+
+.banner { display:flex; gap:12px; align-items:center; border-radius:var(--r-ctl); padding:12px; margin-top:14px; font-size:15px; font-weight:600; }
+.banner.problem { background:var(--problem-soft); color:var(--problem); }
+.banner.later { background:var(--later-soft); color:var(--later); }
+.banner .act { margin-left:auto; min-height:44px; padding:0 14px; border-radius:10px; background:currentColor; }
+.banner .act span { color:#fff; font-weight:700; font-size:14px; }
+
+.nextcard { border:2px solid var(--next); }
+.label { font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--next); margin-bottom:10px; display:flex; align-items:center; gap:8px; }
+.stop-head { display:flex; gap:12px; align-items:center; }
+.seq { width:44px; height:44px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:17px; flex:none; background:var(--next-soft); color:var(--next); }
+.stop-head b { font-size:18px; display:block; }
+.stop-head div > span { font-size:14px; color:var(--ink-muted); display:flex; align-items:center; gap:6px; margin-top:2px; }
+.stop-head div > span svg { width:16px; height:16px; }
+.twobtn { display:flex; gap:10px; margin-top:14px; }
+.twobtn button { flex:1; min-height:56px; border-radius:var(--r-ctl); font-size:16px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px; }
+.btn-out { border:1.5px solid var(--line); background:var(--surface); color:var(--ink); }
+.btn-solid { background:var(--brand); color:#fff; }
+
+.tabs { display:flex; gap:8px; margin:4px 0 10px; overflow-x:auto; scrollbar-width:none; }
+.tabs button { min-height:44px; padding:0 14px; border-radius:22px; font-size:14px; font-weight:600; background:var(--surface); border:1px solid var(--line); color:var(--ink-muted); white-space:nowrap; }
+.tabs button.on { background:var(--ink); color:var(--canvas); border-color:var(--ink); }
+
+.row { display:flex; align-items:center; gap:12px; min-height:68px; padding:10px 12px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-ctl); margin-bottom:8px; width:100%; text-align:left; }
+.row .seq { width:40px; height:40px; font-size:15px; background:var(--grey-soft); color:var(--ink-muted); }
+.row.done .seq { background:var(--done-soft); color:var(--done); }
+.row.later .seq { background:var(--later-soft); color:var(--later); }
+.row.problem .seq { background:var(--problem-soft); color:var(--problem); }
+.row.isnext { border-color:var(--next); }
+.row.isnext .seq { background:var(--next); color:#fff; }
+.row .t { flex:1; min-width:0; }
+.row .t b { display:block; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.row .t > span { font-size:14px; color:var(--ink-muted); display:flex; align-items:center; gap:6px; }
+.row .t > span svg { width:16px; height:16px; }
+.row .st { flex:none; }
+.mini { display:inline-block; vertical-align:middle; font-size:13px; font-weight:700; padding:2px 8px; border-radius:8px; background:var(--grey-soft); color:var(--ink-muted); margin-left:6px; }
+.mini.bulk { background:var(--later-soft); color:var(--later); }
+.mini.home { background:var(--done-soft); color:var(--done); }
+
+.empty { text-align:center; padding:40px 16px; color:var(--ink-muted); font-size:16px; }
+.empty svg { width:56px; height:56px; color:var(--done); margin-bottom:12px; }
+
+/* ── Sheets & overlays ───────────────────────────────────────────────── */
+.scrim { position:absolute; inset:0; background:rgba(15,23,42,.45); opacity:0; pointer-events:none; transition:opacity .2s; z-index:20; }
+.scrim.show { opacity:1; pointer-events:auto; }
+.sheet { position:absolute; left:0; right:0; bottom:0; max-height:88%; background:var(--surface); border-radius:var(--r-sheet) var(--r-sheet) 0 0; transform:translateY(102%); transition:transform .22s ease-out; z-index:21; display:flex; flex-direction:column; }
+.sheet.show { transform:none; }
+.sheet .grab { width:44px; height:5px; border-radius:3px; background:var(--line); margin:10px auto 4px; flex:none; }
+.sheet .sh { padding:8px 20px 6px; flex:none; }
+.sheet .sh h2 { font-size:22px; }
+.sheet .sh p { font-size:15px; color:var(--ink-muted); margin-top:2px; }
+.sheet .sb { padding:12px 20px 24px; overflow-y:auto; }
+.tiles { display:grid; grid-template-columns:1fr; gap:10px; }
+.tile { display:flex; align-items:center; gap:14px; min-height:72px; padding:12px 16px; border-radius:var(--r-card); border:2px solid var(--line); font-size:18px; font-weight:700; text-align:left; }
+.tile .ic { width:48px; height:48px; border-radius:14px; display:flex; align-items:center; justify-content:center; }
+.tile.done .ic { background:var(--done-soft); color:var(--done); }
+.tile.later .ic { background:var(--later-soft); color:var(--later); }
+.tile.problem .ic { background:var(--problem-soft); color:var(--problem); }
+.tile small { display:block; font-size:14px; font-weight:500; color:var(--ink-muted); }
+
+.wt { border:1.5px solid var(--line); border-radius:var(--r-card); padding:14px; margin-bottom:10px; }
+.wt.locked { border-color:var(--done); background:var(--done-soft); }
+.wt-head { display:flex; align-items:center; gap:10px; font-size:16px; font-weight:700; }
+.wt-head .sw { width:14px; height:14px; border-radius:4px; }
+.wt-num { font-size:40px; font-weight:700; text-align:center; margin:8px 0 4px; font-variant-numeric:tabular-nums; }
+.wt-num small { font-size:18px; color:var(--ink-muted); }
+.wt-state { text-align:center; font-size:14px; color:var(--ink-muted); display:flex; align-items:center; justify-content:center; gap:6px; }
+.live { width:10px; height:10px; border-radius:50%; background:var(--problem); animation:pulse 1s infinite; }
+@keyframes pulse { 50% { opacity:.25; } }
+.wt-actions { display:flex; gap:8px; margin-top:10px; }
+.wt-actions button { flex:1; min-height:48px; border-radius:12px; font-size:15px; font-weight:700; }
+.photo { display:flex; align-items:center; gap:14px; border:2px dashed var(--line); border-radius:var(--r-card); padding:14px; min-height:72px; width:100%; font-size:16px; font-weight:700; margin:4px 0 6px; }
+.photo.ok { border-style:solid; border-color:var(--done); background:var(--done-soft); color:var(--done); }
+.photo .thumb { width:48px; height:48px; border-radius:10px; background:linear-gradient(135deg,#7BAF8F,#3B6E58); }
+.reasons { display:flex; flex-wrap:wrap; gap:8px; }
+.reasons button { min-height:48px; padding:0 14px; border-radius:24px; border:1.5px solid var(--line); font-size:15px; font-weight:600; display:flex; align-items:center; gap:6px; }
+.reasons button.on { border-color:var(--ink); background:var(--ink); color:var(--canvas); }
+.input { width:100%; min-height:52px; border:1.5px solid var(--line); border-radius:12px; padding:12px 14px; font:inherit; font-size:16px; background:var(--surface); color:var(--ink); margin-top:10px; }
+.hint { font-size:13.5px; color:var(--ink-muted); margin-top:6px; }
+.err { color:var(--problem); }
+
+.overlay { position:absolute; inset:0; z-index:30; display:none; }
+.overlay.show { display:flex; }
+.success { background:rgba(22,163,74,.96); color:#fff; flex-direction:column; align-items:center; justify-content:center; gap:14px; font-size:24px; font-weight:700; }
+.success .big { width:110px; height:110px; border-radius:50%; background:#fff; color:var(--done); display:flex; align-items:center; justify-content:center; animation:pop .35s ease-out; }
+.success .big svg { width:64px; height:64px; stroke-width:3; }
+.success small { font-size:16px; font-weight:500; opacity:.9; }
+@keyframes pop { from { transform:scale(.4); } to { transform:scale(1); } }
+
+.scan { background:#05080C; color:#fff; flex-direction:column; }
+.scan .cam { flex:1; position:relative; background:radial-gradient(circle at 50% 40%,#2A3A33,#05080C 70%); display:flex; align-items:center; justify-content:center; }
+.frame { width:230px; height:230px; position:relative; }
+.frame::before,.frame::after,.frame i::before,.frame i::after { content:""; position:absolute; width:44px; height:44px; border:5px solid #fff; }
+.frame::before { top:0; left:0; border-right:none; border-bottom:none; border-radius:14px 0 0 0; }
+.frame::after { top:0; right:0; border-left:none; border-bottom:none; border-radius:0 14px 0 0; }
+.frame i::before { bottom:0; left:0; border-right:none; border-top:none; border-radius:0 0 0 14px; }
+.frame i::after { bottom:0; right:0; border-left:none; border-top:none; border-radius:0 0 14px 0; }
+.laser { position:absolute; left:12px; right:12px; height:3px; background:#4ADE80; box-shadow:0 0 12px #4ADE80; animation:scanline 1.8s ease-in-out infinite; }
+@keyframes scanline { 0%,100% { top:16px; } 50% { top:210px; } }
+.scan .hintbar { padding:18px 20px; font-size:17px; text-align:center; }
+.scan .bar { display:flex; gap:10px; padding:0 20px 28px; }
+.scan .bar button { flex:1; min-height:56px; border-radius:14px; background:rgba(255,255,255,.14); color:#fff; font-size:15px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px; }
+.scan .close { position:absolute; top:40px; left:16px; z-index:2; color:#fff; }
+
+.toast { position:absolute; left:16px; right:16px; bottom:100px; background:var(--ink); color:var(--canvas); border-radius:14px; padding:14px 16px; font-size:15px; font-weight:600; display:flex; gap:10px; align-items:center; transform:translateY(20px); opacity:0; transition:all .2s; z-index:40; pointer-events:none; }
+.toast.show { transform:none; opacity:1; }
+
+.menu { position:absolute; right:14px; top:84px; background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); z-index:25; display:none; min-width:210px; overflow:hidden; }
+.menu.show { display:block; }
+.menu button { display:flex; align-items:center; gap:12px; width:100%; min-height:52px; padding:0 16px; font-size:16px; font-weight:600; text-align:left; }
+.menu button + button { border-top:1px solid var(--line); }
+
+/* map */
+.map { position:absolute; inset:0; }
+.map svg.m { width:100%; height:100%; }
+.mapctl { position:absolute; right:14px; top:96px; display:flex; flex-direction:column; gap:10px; }
+.mapctl button { width:52px; height:52px; border-radius:14px; background:var(--surface); border:1px solid var(--line); box-shadow:var(--shadow); display:flex; align-items:center; justify-content:center; color:var(--ink); }
+.mapsheet { position:absolute; left:12px; right:12px; bottom:96px; }
+
+/* attendance */
+.punch { width:200px; height:200px; border-radius:50%; margin:24px auto 16px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; font-size:22px; font-weight:700; color:#fff; background:var(--brand); box-shadow:0 12px 30px rgba(11,110,79,.35); }
+.punch.out { background:var(--problem); box-shadow:0 12px 30px rgba(220,38,38,.3); }
+.punch svg { width:52px; height:52px; }
+.kv { display:flex; justify-content:space-between; align-items:center; min-height:52px; border-bottom:1px solid var(--line); font-size:16px; }
+.kv:last-child { border-bottom:none; }
+.kv span { color:var(--ink-muted); }
+h2.sec { font-size:18px; margin:18px 0 10px; }
+
+@media (max-width:760px) { .panel { order:2; width:100%; max-width:420px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <aside class="panel">
+    <h1>Captain driver app: redesign demo</h1>
+    <p>A clickable demo of the planned redesign. Start the trip, collect stops, mark one as not available, and end the trip, just as a driver would.</p>
+
+    <h3>Language</h3>
+    <div class="seg" id="langSeg">
+      <button data-lang="en" class="on">English</button>
+      <button data-lang="ta">தமிழ்</button>
+      <button data-lang="hi">हिन्दी</button>
+    </div>
+
+    <h3>Theme</h3>
+    <div class="seg" id="themeSeg">
+      <button data-theme="light" class="on">Light (sunlight)</button>
+      <button data-theme="dark">Dark (night)</button>
+    </div>
+
+    <h3>Try a situation</h3>
+    <div class="presets">
+      <button data-preset="fresh">Fresh day: trip not started</button>
+      <button data-preset="running">Trip running, 4 stops done</button>
+      <button data-preset="almost">Every stop resolved: end the trip</button>
+      <button data-preset="breakdown">Vehicle breakdown</button>
+      <button data-preset="retrip">Waiting for supervisor (re-trip)</button>
+    </div>
+
+    <h3>State colours (only these four)</h3>
+    <div class="swatches">
+      <div style="background:#16A34A">Done</div>
+      <div style="background:#D97706">Later</div>
+      <div style="background:#DC2626">Problem</div>
+      <div style="background:#2563EB">Next</div>
+      <div style="background:#94A3B8">Not yet</div>
+    </div>
+
+    <h3>What changed</h3>
+    <ul class="notes">
+      <li>One clear action at a time: Start trip, then Collect, then End trip.</li>
+      <li>The next stop is always on screen, with Navigate and Collect buttons.</li>
+      <li>One collect sheet for bins and households: 4 taps for a household.</li>
+      <li>The scale weight locks itself when it stops moving.</li>
+      <li>Text is 13px or larger and every button is 48px or larger, for sunlight and gloves.</li>
+      <li>Bin, house and bulk are told apart by icon, never by colour.</li>
+    </ul>
+  </aside>
+
+  <div class="phone">
+    <div class="screen" id="screen">
+      <div class="statusbar"><span>9:41</span><span>📶 🔋</span></div>
+      <div id="chrome"></div>
+      <div class="content" id="content"></div>
+      <nav class="nav" id="nav"></nav>
+
+      <div class="menu" id="menu"></div>
+      <div class="scrim" id="scrim"></div>
+      <div class="sheet" id="sheet"><div class="grab"></div><div class="sh" id="sheetHead"></div><div class="sb" id="sheetBody"></div></div>
+      <div class="overlay success" id="success"></div>
+      <div class="overlay scan" id="scan"></div>
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ── Icons (stroke, rounded) ─────────────────────────────────────────── */
+const P = {
+  home:'<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+  map:'<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/>',
+  bell:'<path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 20a2 2 0 004 0"/>',
+  more:'<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
+  bin:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  house:'<path d="M3 11l9-7 9 7"/><path d="M6 10v10h12V10M10 20v-6h4v6"/>',
+  bulk:'<path d="M3 21V8l6-4v17M9 21V10l6-3v14M15 21V12l6-2v11"/>',
+  check:'<path d="M5 12l5 5 9-10"/>',
+  later:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  x:'<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  nav:'<path d="M3 11l18-8-8 18-2-8z"/>',
+  camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  scale:'<path d="M4 20h16M6 20l2-12h8l2 12M12 8V4M9 4h6"/>',
+  lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  phone:'<path d="M5 4h4l2 5-3 2a11 11 0 005 5l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2"/>',
+  alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.01"/>',
+  truck:'<path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+  flash:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  keyboard:'<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  logout:'<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  wrench:'<path d="M14 6a4 4 0 005 5l-8 8a2 2 0 01-3-3z"/>',
+  sync:'<path d="M20 12a8 8 0 01-14 5M4 12A8 8 0 0118 7"/><path d="M18 3v4h-4M6 21v-4h4"/>',
+  close:'<path d="M6 6l12 12M18 6L6 18"/>',
+  locate:'<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+  layers:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+  fit:'<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  face:'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 10h.01M15 10h.01M9 15c1.5 1.5 4.5 1.5 6 0"/>',
+  chevron:'<path d="M9 6l6 6-6 6"/>',
+};
+const I = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${P[n]}</svg>`;
+
+/* ── Language ────────────────────────────────────────────────────────── */
+const T = {
+  en: {
+    ring:'stops', hello:'Ravi Kumar', ward:'Ward 12 · Erode', trip:'Trip', stops:'stops', of:'of', done_word:'done',
+    start:'Start trip', end:'End trip', end_early:'End trip early', next:'Next stop', navigate:'Navigate', collect:'Collect',
+    todo:'To do', done:'Done', later:'Later', problem:'Not available', all:'All',
+    bin:'Bin', house:'House', bulk:'Bulk', homenow:'Home now', noqr:'No QR',
+    locked:'Starts after Trip 1', home:'Home', map:'Map', attendance:'Attendance', profile:'Profile', scan:'Scan',
+    collected:'Collected', collected_sub:'Waste picked up', later_sub:'Come back today', problem_sub:'Could not collect',
+    what_happened:'What happened here?', weigh:'Weigh each waste type', live:'Weighing…', locked_w:'Weight locked',
+    use_weight:'Use this weight', retry:'Weigh again', type_weight:'Type weight', photo:'Take photo', photo_ok:'Photo added',
+    finish:'Done', save:'Save', why:'Why?', saved:'Saved', next_up:'Next:',
+    bin_weight:'Bin weight (optional)', breakdown:'Vehicle breakdown', breakdown_sub:'Trip is on hold', call:'Call',
+    waiting:'Waiting for supervisor', waiting_sub:'Re-trip requested', all_done:'All stops done!', all_done_sub:'End the trip to finish',
+    trip_done:'Trip completed', end_q:'End this trip?', end_q_sub:'All stops are done.', cancel:'Cancel',
+    early_q:'Why end early?', early_sub:'stops are left. Your supervisor will plan them.', send:'Send request',
+    other_hint:'Describe the reason (10 letters or more)', scan_hint:'Point at the QR on the bin or house', torch:'Torch', typecode:'Type code',
+    report:'Report a problem', logout:'Log out', logout_q:'Log out?', logout_sub:'You can sign in again any time.',
+    punch_in:'Punch in', punch_out:'Punch out', checked_in:'Checked in', not_in:'Not checked in', today:'Today',
+    language:'Language', theme:'Theme', vehicle:'Vehicle', licence:'Licence valid till', light:'Light', dark:'Dark',
+    delay:'Delay', delay_sub:'Running late', call_sup:'Call supervisor', call_sup_sub:'Talk to your supervisor',
+    r_locked:'Gate locked', r_nobody:'Nobody home', r_refused:'Refused', r_nowaste:'No waste out', r_notready:'Not ready', r_comeback:'Asked to come later',
+    e_full:'Vehicle full', e_shift:'Shift ending', e_road:'Road blocked', e_weigh:'Going for weighment', e_other:'Other',
+    wet:'Wet waste', dry:'Dry waste', reported:'Reported. Supervisor notified.', no_stops:'Nothing left to do here',
+  },
+  ta: {
+    ring:'இடங்கள்', hello:'ரவி குமார்', ward:'வார்டு 12 · ஈரோடு', trip:'பயணம்', stops:'நிறுத்தங்கள்', of:'/', done_word:'முடிந்தது',
+    start:'பயணம் தொடங்கு', end:'பயணம் முடி', end_early:'முன்னதாக முடி', next:'அடுத்த நிறுத்தம்', navigate:'வழி காட்டு', collect:'சேகரி',
+    todo:'செய்ய வேண்டியவை', done:'முடிந்தவை', later:'பிறகு', problem:'கிடைக்கவில்லை', all:'அனைத்தும்',
+    bin:'தொட்டி', house:'வீடு', bulk:'மொத்தம்', homenow:'இப்போது வீட்டில்', noqr:'QR இல்லை',
+    locked:'பயணம் 1-க்குப் பிறகு', home:'முகப்பு', map:'வரைபடம்', attendance:'வருகை', profile:'சுயவிவரம்', scan:'ஸ்கேன்',
+    collected:'சேகரிக்கப்பட்டது', collected_sub:'கழிவு எடுக்கப்பட்டது', later_sub:'இன்று மீண்டும் வரவும்', problem_sub:'சேகரிக்க முடியவில்லை',
+    what_happened:'இங்கே என்ன நடந்தது?', weigh:'ஒவ்வொரு கழிவையும் எடை போடவும்', live:'எடை போடுகிறது…', locked_w:'எடை பதிவானது',
+    use_weight:'இந்த எடையை பயன்படுத்து', retry:'மீண்டும் எடை', type_weight:'எடையை உள்ளிடு', photo:'புகைப்படம் எடு', photo_ok:'புகைப்படம் சேர்க்கப்பட்டது',
+    finish:'முடிந்தது', save:'சேமி', why:'ஏன்?', saved:'சேமிக்கப்பட்டது', next_up:'அடுத்து:',
+    bin_weight:'தொட்டி எடை (விருப்பம்)', breakdown:'வாகனம் பழுது', breakdown_sub:'பயணம் நிறுத்தப்பட்டுள்ளது', call:'அழை',
+    waiting:'மேற்பார்வையாளருக்காக காத்திருக்கிறது', waiting_sub:'மறு பயணம் கோரப்பட்டது', all_done:'அனைத்து நிறுத்தங்களும் முடிந்தன!', all_done_sub:'பயணத்தை முடிக்கவும்',
+    trip_done:'பயணம் முடிந்தது', end_q:'இந்த பயணத்தை முடிக்கவா?', end_q_sub:'அனைத்து நிறுத்தங்களும் முடிந்தன.', cancel:'ரத்து',
+    early_q:'ஏன் முன்னதாக முடிக்கிறீர்கள்?', early_sub:'நிறுத்தங்கள் மீதமுள்ளன. மேற்பார்வையாளர் திட்டமிடுவார்.', send:'கோரிக்கை அனுப்பு',
+    other_hint:'காரணத்தை விவரிக்கவும் (10 எழுத்துகள் அல்லது அதற்கு மேல்)', scan_hint:'தொட்டி அல்லது வீட்டின் QR-ஐ நோக்கவும்', torch:'விளக்கு', typecode:'குறியீடு உள்ளிடு',
+    report:'சிக்கலைப் புகாரளி', logout:'வெளியேறு', logout_q:'வெளியேறவா?', logout_sub:'எப்போது வேண்டுமானாலும் மீண்டும் உள்நுழையலாம்.',
+    punch_in:'வருகை பதிவு', punch_out:'வெளியேறு பதிவு', checked_in:'வருகை பதிவானது', not_in:'வருகை பதிவாகவில்லை', today:'இன்று',
+    language:'மொழி', theme:'தீம்', vehicle:'வாகனம்', licence:'உரிமம் செல்லுபடி', light:'வெளிச்சம்', dark:'இருள்',
+    delay:'தாமதம்', delay_sub:'தாமதமாக செல்கிறது', call_sup:'மேற்பார்வையாளரை அழை', call_sup_sub:'மேற்பார்வையாளருடன் பேசுங்கள்',
+    r_locked:'கதவு பூட்டப்பட்டுள்ளது', r_nobody:'வீட்டில் யாரும் இல்லை', r_refused:'மறுத்தார்', r_nowaste:'கழிவு இல்லை', r_notready:'தயாராக இல்லை', r_comeback:'பிறகு வரச் சொன்னார்',
+    e_full:'வாகனம் நிரம்பியது', e_shift:'பணி நேரம் முடிகிறது', e_road:'சாலை அடைக்கப்பட்டுள்ளது', e_weigh:'எடை போடச் செல்கிறது', e_other:'மற்றவை',
+    wet:'ஈரக் கழிவு', dry:'உலர் கழிவு', reported:'புகாரளிக்கப்பட்டது. மேற்பார்வையாளருக்கு தெரிவிக்கப்பட்டது.', no_stops:'இங்கே செய்ய எதுவும் இல்லை',
+  },
+  hi: {
+    ring:'स्टॉप', hello:'रवि कुमार', ward:'वार्ड 12 · इरोड', trip:'ट्रिप', stops:'स्टॉप', of:'/', done_word:'पूरे',
+    start:'ट्रिप शुरू करें', end:'ट्रिप खत्म करें', end_early:'जल्दी खत्म करें', next:'अगला स्टॉप', navigate:'रास्ता देखें', collect:'कलेक्ट करें',
+    todo:'बाकी', done:'पूरे', later:'बाद में', problem:'उपलब्ध नहीं', all:'सभी',
+    bin:'डिब्बा', house:'घर', bulk:'बल्क', homenow:'अभी घर पर', noqr:'QR नहीं',
+    locked:'ट्रिप 1 के बाद', home:'होम', map:'नक्शा', attendance:'हाजिरी', profile:'प्रोफ़ाइल', scan:'स्कैन',
+    collected:'कलेक्ट हुआ', collected_sub:'कचरा उठा लिया', later_sub:'आज फिर आएँ', problem_sub:'कलेक्ट नहीं हो सका',
+    what_happened:'यहाँ क्या हुआ?', weigh:'हर कचरे का वज़न करें', live:'वज़न हो रहा है…', locked_w:'वज़न तय हुआ',
+    use_weight:'यह वज़न लें', retry:'फिर से तौलें', type_weight:'वज़न लिखें', photo:'फ़ोटो लें', photo_ok:'फ़ोटो जुड़ गई',
+    finish:'पूरा हुआ', save:'सेव करें', why:'क्यों?', saved:'सेव हो गया', next_up:'अगला:',
+    bin_weight:'डिब्बे का वज़न (वैकल्पिक)', breakdown:'गाड़ी खराब', breakdown_sub:'ट्रिप रुकी हुई है', call:'कॉल',
+    waiting:'सुपरवाइज़र का इंतज़ार', waiting_sub:'दोबारा ट्रिप माँगी गई', all_done:'सभी स्टॉप पूरे!', all_done_sub:'ट्रिप खत्म करें',
+    trip_done:'ट्रिप पूरी हुई', end_q:'यह ट्रिप खत्म करें?', end_q_sub:'सभी स्टॉप पूरे हो गए।', cancel:'रद्द करें',
+    early_q:'जल्दी क्यों खत्म कर रहे हैं?', early_sub:'स्टॉप बाकी हैं। सुपरवाइज़र योजना बनाएँगे।', send:'अनुरोध भेजें',
+    other_hint:'कारण लिखें (10 अक्षर या ज़्यादा)', scan_hint:'डिब्बे या घर के QR की ओर रखें', torch:'टॉर्च', typecode:'कोड लिखें',
+    report:'समस्या बताएँ', logout:'लॉग आउट', logout_q:'लॉग आउट करें?', logout_sub:'आप कभी भी फिर साइन इन कर सकते हैं।',
+    punch_in:'हाजिरी लगाएँ', punch_out:'छुट्टी दर्ज करें', checked_in:'हाजिरी लगी', not_in:'हाजिरी नहीं लगी', today:'आज',
+    language:'भाषा', theme:'थीम', vehicle:'गाड़ी', licence:'लाइसेंस वैध', light:'लाइट', dark:'डार्क',
+    delay:'देरी', delay_sub:'देर हो रही है', call_sup:'सुपरवाइज़र को कॉल', call_sup_sub:'सुपरवाइज़र से बात करें',
+    r_locked:'गेट बंद', r_nobody:'घर पर कोई नहीं', r_refused:'मना किया', r_nowaste:'कचरा नहीं', r_notready:'तैयार नहीं', r_comeback:'बाद में आने को कहा',
+    e_full:'गाड़ी भर गई', e_shift:'शिफ्ट खत्म', e_road:'सड़क बंद', e_weigh:'वज़न कराने जा रहे', e_other:'अन्य',
+    wet:'गीला कचरा', dry:'सूखा कचरा', reported:'बताया गया। सुपरवाइज़र को सूचना मिली।', no_stops:'यहाँ कुछ बाकी नहीं',
+  },
+};
+let lang = 'en';
+const t = k => (T[lang] && T[lang][k]) || T.en[k] || k;
+
+/* ── Demo data ───────────────────────────────────────────────────────── */
+function freshStops() {
+  return [
+    { id:1, kind:'bin',   name:'CP-12 Bus stand',   sub:'Wet + Dry bins', dist:'350 m', state:'todo' },
+    { id:2, kind:'house', name:'Lakshmi S.',        sub:'14, Gandhi Street', dist:'500 m', state:'todo', waste:['wet','dry'] },
+    { id:3, kind:'bulk',  name:'Hotel Annapoorna',  sub:'Bulk generator', dist:'800 m', state:'todo', waste:['wet','dry'] },
+    { id:4, kind:'house', name:'Murugan K.',        sub:'22, Gandhi Street', dist:'900 m', state:'todo', waste:['wet'], homeNow:true },
+    { id:5, kind:'bin',   name:'CP-13 Market road', sub:'Wet bin', dist:'1.2 km', state:'todo' },
+    { id:6, kind:'house', name:'Customer-7',        sub:'Count-only house', dist:'1.4 km', state:'todo', waste:['wet','dry'], noQr:true },
+    { id:7, kind:'house', name:'Selvi R.',          sub:'3, Temple Street', dist:'1.6 km', state:'todo', waste:['wet','dry'] },
+    { id:8, kind:'bin',   name:'CP-14 School gate', sub:'Dry bin', dist:'2.0 km', state:'todo' },
+  ];
+}
+const S = {
+  theme:'light', tab:'home', trip:0, filter:'todo', started:false, ended:false,
+  blocker:null, stops:freshStops(), punched:null, menu:false,
+};
+
+/* ── Helpers ─────────────────────────────────────────────────────────── */
+const $ = id => document.getElementById(id);
+const kindIcon = k => k === 'bin' ? 'bin' : k === 'bulk' ? 'bulk' : 'house';
+const resolved = () => S.stops.filter(s => s.state !== 'todo').length;
+const nextStop = () => {
+  const todo = S.stops.filter(s => s.state === 'todo');
+  return todo.find(s => s.homeNow) || todo[0] || null;
+};
+function toast(msg, icon = 'check') {
+  const el = $('toast');
+  el.innerHTML = I(icon) + `<span>${msg}</span>`;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+/* ── Render: chrome ──────────────────────────────────────────────────── */
+function renderChrome() {
+  $('chrome').innerHTML = `
+    <div class="topbar">
+      <div class="avatar">RK<span class="dot" title="Online, all synced"></span></div>
+      <div class="who"><b>${t('hello')}</b><span>${t('ward')}</span></div>
+      <button class="iconbtn" aria-label="Notifications" onclick="toast('3 new notifications','bell')">${I('bell')}<span class="badge">3</span></button>
+      <button class="iconbtn" aria-label="More" onclick="toggleMenu()">${I('more')}</button>
+    </div>`;
+  $('menu').innerHTML = `
+    <button onclick="openReport()">${I('alert')}${t('report')}</button>
+    <button onclick="askLogout()" style="color:var(--problem)">${I('logout')}${t('logout')}</button>`;
+  $('menu').classList.toggle('show', S.menu);
+  const tabs = [['home','home'],['map','map'],null,['attendance','clock'],['profile','user']];
+  $('nav').innerHTML = tabs.map(x => x
+    ? `<button class="${S.tab === x[0] ? 'on' : ''}" onclick="go('${x[0]}')">${I(x[1])}<span>${t(x[0])}</span></button>`
+    : `<button class="scanfab" aria-label="${t('scan')}" onclick="openScan()">${I('qr')}</button>`).join('');
+}
+function toggleMenu() { S.menu = !S.menu; $('menu').classList.toggle('show', S.menu); }
+function go(tab) { S.tab = tab; S.menu = false; render(); $('content').scrollTop = 0; }
+
+/* ── Render: home ────────────────────────────────────────────────────── */
+function ring(done, total) {
+  const r = 36, c = 2 * Math.PI * r, f = total ? done / total : 0;
+  const col = f === 1 ? 'var(--done)' : 'var(--next)';
+  return `<div class="ring"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="${r}" fill="none" stroke="var(--grey-soft)" stroke-width="8"/>
+    <circle cx="42" cy="42" r="${r}" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - f)}" style="transition:stroke-dashoffset .4s"/></svg>
+    <div class="num"><b>${done}/${total}</b><span>${t('ring')}</span></div></div>`;
+}
+function tripCard() {
+  if (S.trip === 1) {
+    return `<div class="card"><div class="trip-top"><div class="trip-meta">
+      <span class="plate">TN 33 CD 1180</span>
+      <div class="line2"><span class="chip">${I('clock')}11:00</span><span class="chip">${I('bin')}6 ${t('stops')}</span></div></div>
+      ${ring(0, 6)}</div>
+      <div class="banner later">${I('lock')}<span>${t('locked')}</span></div></div>`;
+  }
+  const total = S.stops.length, done = resolved(), allDone = done === total;
+  let action = '';
+  if (S.ended) {
+    action = `<div class="banner" style="background:var(--done-soft);color:var(--done)">${I('check')}<span>${t('trip_done')}</span></div>`;
+  } else if (S.blocker === 'breakdown') {
+    action = `<div class="banner problem">${I('wrench')}<div><div>${t('breakdown')}</div><div style="font-weight:500;font-size:14px">${t('breakdown_sub')}</div></div>
+      <button class="act" onclick="toast('Calling supervisor…','phone')"><span>${t('call')}</span></button></div>`;
+  } else if (S.blocker === 'retrip') {
+    action = `<div class="banner later">${I('clock')}<div><div>${t('waiting')}</div><div style="font-weight:500;font-size:14px">${t('waiting_sub')}</div></div></div>`;
+  } else if (!S.started) {
+    action = `<button class="primary" onclick="startTrip()">${I('truck')}${t('start')}</button>`;
+  } else if (allDone) {
+    action = `<div class="banner" style="background:var(--done-soft);color:var(--done)">${I('check')}<div><div>${t('all_done')}</div><div style="font-weight:500;font-size:14px">${t('all_done_sub')}</div></div></div>
+      <button class="primary" onclick="askEnd()">${I('check')}${t('end')}</button>`;
+  } else {
+    action = `<button class="textbtn" onclick="askEarly()">${t('end_early')}</button>`;
+  }
+  return `<div class="card"><div class="trip-top"><div class="trip-meta">
+      <span class="plate">TN 33 AB 4521</span>
+      <div class="line2"><span class="chip">${I('clock')}07:00</span><span class="chip done">${t('wet')}</span><span class="chip">${t('dry')}</span></div></div>
+      ${ring(done, total)}</div>${action}</div>`;
+}
+function nextCard() {
+  if (S.trip === 1 || S.ended || !S.started || S.blocker) return '';
+  const s = nextStop();
+  if (!s) return '';
+  return `<div class="card nextcard"><div class="label">${I('nav')}${t('next')}</div>
+    <div class="stop-head"><div class="seq">${s.id}</div><div style="min-width:0">
+      <b>${s.name}${s.homeNow ? `<span class="mini home">${t('homenow')}</span>` : ''}</b>
+      <span>${I(kindIcon(s.kind))}${t(s.kind)} · ${s.dist}</span></div></div>
+    <div class="twobtn"><button class="btn-out" onclick="go('map')">${I('nav')}${t('navigate')}</button>
+      <button class="btn-solid" onclick="openCollect(${s.id})">${I('check')}${t('collect')}</button></div></div>`;
+}
+function stopRow(s, nextId) {
+  const cls = s.state === 'todo' ? (S.started && s.id === nextId ? 'isnext' : '') : s.state;
+  const status = s.state === 'done' ? `<span class="chip done">${I('check')}${s.kg ? s.kg + ' kg' : t('done')}</span>`
+    : s.state === 'later' ? `<span class="chip later">${I('later')}${t('later')}</span>`
+    : s.state === 'problem' ? `<span class="chip problem">${I('x')}</span>`
+    : `<span style="color:var(--ink-muted)">${I('chevron')}</span>`;
+  const tags = (s.kind === 'bulk' ? `<span class="mini bulk">${t('bulk')}</span>` : '')
+    + (s.homeNow && s.state === 'todo' ? `<span class="mini home">${t('homenow')}</span>` : '')
+    + (s.noQr ? `<span class="mini">${t('noqr')}</span>` : '');
+  const tappable = S.started && !S.ended && !S.blocker && S.trip === 0 && s.state !== 'done';
+  return `<button class="row ${cls}" ${tappable ? `onclick="openCollect(${s.id})"` : 'disabled'}>
+    <div class="seq">${s.state === 'done' ? I('check') : s.id}</div>
+    <div class="t"><b>${s.name}${tags}</b><span>${I(kindIcon(s.kind))}${s.sub}</span></div>
+    <div class="st">${status}</div></button>`;
+}
+function homeView() {
+  const tripTabs = `<div class="switcher">
+    <button class="${S.trip === 0 ? 'on' : ''}" onclick="S.trip=0;render()">${S.ended ? I('check') : I('truck')}${t('trip')} 1 · 07:00</button>
+    <button class="${S.trip === 1 ? 'on' : ''}" onclick="S.trip=1;render()">${S.ended ? I('truck') : I('lock')}${t('trip')} 2 · 11:00</button></div>`;
+  if (S.trip === 1) return tripTabs + tripCard();
+
+  const counts = { todo:0, done:0, later:0, problem:0 };
+  S.stops.forEach(s => counts[s.state]++);
+  const list = S.stops.filter(s => S.filter === 'all' ? true : S.filter === 'later' ? (s.state === 'later' || s.state === 'problem') : s.state === S.filter);
+  const nextId = nextStop()?.id;
+  const waiting = s => Number(!!s.homeNow && s.state === 'todo');
+  const ordered = [...list].sort((a, b) => waiting(b) - waiting(a));
+  const tabs = [['todo', counts.todo], ['done', counts.done], ['later', counts.later + counts.problem], ['all', S.stops.length]];
+  return tripTabs + tripCard() + nextCard()
+    + `<div class="tabs">${tabs.map(([k, n]) => `<button class="${S.filter === k ? 'on' : ''}" onclick="S.filter='${k}';render()">${t(k)} · ${n}</button>`).join('')}</div>`
+    + (ordered.length ? ordered.map(s => stopRow(s, nextId)).join('') : `<div class="empty">${I('check')}<div>${t('no_stops')}</div></div>`);
+}
+
+/* ── Render: map ─────────────────────────────────────────────────────── */
+function mapView() {
+  const pts = [[70,560],[120,470],[200,430],[150,330],[240,280],[300,200],[210,150],[110,110]];
+  const col = s => s.state === 'done' ? 'var(--done)' : s.state === 'later' ? 'var(--later)' : s.state === 'problem' ? 'var(--problem)' : (s.id === nextStop()?.id ? 'var(--next)' : 'var(--grey)');
+  const route = 'M40 640 ' + pts.map(p => `L${p[0]} ${p[1]}`).join(' ');
+  const pins = S.stops.map((s, i) => `<g transform="translate(${pts[i][0]},${pts[i][1]})"><circle r="17" fill="${col(s)}" stroke="#fff" stroke-width="3"/><text y="5" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">${s.id}</text></g>`).join('');
+  const s = nextStop();
+  return `<div class="map"><svg class="m" viewBox="0 0 360 680" preserveAspectRatio="xMidYMid slice">
+      <rect width="360" height="680" fill="${S.theme === 'dark' ? '#121A22' : '#EEF2EC'}"/>
+      <g stroke="${S.theme === 'dark' ? '#1F2A35' : '#FFFFFF'}" stroke-width="14" fill="none" stroke-linecap="round">
+        <path d="M0 520 L360 380"/><path d="M60 0 L180 680"/><path d="M0 240 L360 300"/><path d="M260 0 L320 680"/><path d="M0 100 L360 160"/></g>
+      <path d="${route}" fill="none" stroke="var(--next)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>
+      ${pins}
+      <g transform="translate(40,640) rotate(-35)"><circle r="16" fill="var(--brand)" stroke="#fff" stroke-width="3"/><path d="M0 -8 L7 7 L0 3 L-7 7 Z" fill="#fff"/></g>
+    </svg>
+    <div class="mapctl"><button aria-label="My location">${I('locate')}</button><button aria-label="Fit route">${I('fit')}</button><button aria-label="Layers">${I('layers')}</button></div>
+    ${s && S.started && !S.ended ? `<div class="mapsheet"><div class="card nextcard" style="margin:0">
+      <div class="stop-head"><div class="seq">${s.id}</div><div><b>${s.name}</b><span>${I(kindIcon(s.kind))}${t(s.kind)} · ${s.dist}</span></div></div>
+      <div class="twobtn"><button class="btn-out" onclick="toast('Opening directions…','nav')">${I('nav')}${t('navigate')}</button>
+      <button class="btn-solid" onclick="openCollect(${s.id})">${I('check')}${t('collect')}</button></div></div></div>` : ''}
+  </div>`;
+}
+
+/* ── Render: attendance & profile ────────────────────────────────────── */
+function attendanceView() {
+  const inNow = S.punched && !S.punched.out;
+  return `<div class="card" style="text-align:center">
+      <span class="chip ${inNow ? 'done' : ''}">${inNow ? I('check') + t('checked_in') + ' ' + S.punched.in : I('clock') + t('not_in')}</span>
+      <button class="punch ${inNow ? 'out' : ''}" onclick="punch()">${I('face')}${inNow ? t('punch_out') : t('punch_in')}</button></div>
+    <h2 class="sec">${t('today')}</h2>
+    <div class="card">
+      <div class="kv"><span>${t('punch_in')}</span><b>${S.punched ? S.punched.in : '—'}</b></div>
+      <div class="kv"><span>${t('punch_out')}</span><b>${S.punched && S.punched.out ? S.punched.out : '—'}</b></div></div>`;
+}
+function punch() {
+  const now = new Date().toTimeString().slice(0, 5);
+  if (!S.punched) S.punched = { in: now };
+  else if (!S.punched.out) S.punched.out = now;
+  else S.punched = { in: now };
+  toast(S.punched.out ? t('punch_out') + ' ✓' : t('punch_in') + ' ✓', 'face');
+  render();
+}
+function profileView() {
+  return `<div class="card" style="text-align:center">
+      <div class="avatar" style="width:80px;height:80px;font-size:28px;margin:4px auto 10px">RK</div>
+      <b style="font-size:20px">${t('hello')}</b><div style="color:var(--ink-muted);font-size:15px;margin-top:2px">ID 13753223</div></div>
+    <div class="card">
+      <div class="kv"><span>${t('vehicle')}</span><b>TN 33 AB 4521</b></div>
+      <div class="kv"><span>${t('licence')}</span><span class="chip done">12 Mar 2028</span></div></div>
+    <h2 class="sec">${t('language')}</h2>
+    <div class="seg" style="background:var(--grey-soft)">${['en','ta','hi'].map(l => `<button class="${lang === l ? 'on' : ''}" style="min-height:48px;color:var(--ink)" onclick="setLang('${l}')">${{en:'English',ta:'தமிழ்',hi:'हिन्दी'}[l]}</button>`).join('')}</div>
+    <h2 class="sec">${t('theme')}</h2>
+    <div class="seg" style="background:var(--grey-soft)">${['light','dark'].map(m => `<button class="${S.theme === m ? 'on' : ''}" style="min-height:48px;color:var(--ink)" onclick="setTheme('${m}')">${t(m)}</button>`).join('')}</div>
+    <button class="primary danger" style="margin-top:24px" onclick="askLogout()">${I('logout')}${t('logout')}</button>`;
+}
+
+/* ── Sheets ──────────────────────────────────────────────────────────── */
+function openSheet(head, body) {
+  $('sheetHead').innerHTML = head;
+  $('sheetBody').innerHTML = body;
+  $('scrim').classList.add('show');
+  $('sheet').classList.add('show');
+}
+function closeSheet() {
+  $('scrim').classList.remove('show');
+  $('sheet').classList.remove('show');
+  clearInterval(scaleTimer);
+}
+$('scrim').onclick = closeSheet;
+
+let cur = null, scaleTimer = null;
+function openCollect(id) {
+  cur = { stop: S.stops.find(s => s.id === id), weights: {}, photo: false, reason: null };
+  const s = cur.stop;
+  openSheet(`<h2>${s.name}</h2><p>${I(kindIcon(s.kind))} ${t(s.kind)} · ${s.sub}</p>`,
+    `<p style="font-size:15px;font-weight:700;margin-bottom:10px">${t('what_happened')}</p>
+     <div class="tiles">
+      <button class="tile done" onclick="collectStep()"><span class="ic">${I('check')}</span><span>${t('collected')}<small>${t('collected_sub')}</small></span></button>
+      <button class="tile later" onclick="reasonStep('later')"><span class="ic">${I('later')}</span><span>${t('later')}<small>${t('later_sub')}</small></span></button>
+      <button class="tile problem" onclick="reasonStep('problem')"><span class="ic">${I('x')}</span><span>${t('problem')}<small>${t('problem_sub')}</small></span></button>
+     </div>`);
+}
+
+/* Collected: households weigh each waste type with a live scale that
+   settles and auto-locks; bins take an optional typed weight. */
+function collectStep() {
+  const s = cur.stop;
+  if (s.kind === 'bin') {
+    $('sheetBody').innerHTML = `
+      <label style="font-weight:700;font-size:15px">${t('bin_weight')}</label>
+      <input class="input" id="binKg" inputmode="decimal" placeholder="kg">
+      ${photoBtn()}
+      <button class="primary" id="doneBtn" onclick="finishCollect()" disabled>${I('check')}${t('finish')}</button>`;
+    return;
+  }
+  cur.waste = s.waste;
+  cur.active = 0;
+  drawWeights();
+  startScale();
+}
+function drawWeights() {
+  const s = cur.stop;
+  const cards = cur.waste.map((w, i) => {
+    const kg = cur.weights[w];
+    const live = i === cur.active && kg == null;
+    const sw = w === 'wet' ? '#16A34A' : '#2563EB';
+    return `<div class="wt ${kg != null ? 'locked' : ''}" id="wt-${w}">
+      <div class="wt-head"><span class="sw" style="background:${sw}"></span>${t(w)}${kg != null ? `<span style="margin-left:auto;color:var(--done)">${I('check')}</span>` : ''}</div>
+      ${kg != null ? `<div class="wt-num">${kg.toFixed(1)} <small>kg</small></div>`
+        : live ? `<div class="wt-num" id="liveNum">0.0 <small>kg</small></div><div class="wt-state" id="liveState"><span class="live"></span>${t('live')}</div>
+          <div class="wt-actions"><button class="btn-out" onclick="typeWeight('${w}')">${I('keyboard')} ${t('type_weight')}</button></div>`
+        : `<div class="wt-state" style="padding:10px 0">${I('scale')}</div>`}
+    </div>`;
+  }).join('');
+  const allIn = cur.waste.every(w => cur.weights[w] != null);
+  $('sheetBody').innerHTML = `<p style="font-size:15px;font-weight:700;margin-bottom:10px">${I('scale')} ${t('weigh')}</p>${cards}
+    ${allIn ? photoBtn() : ''}
+    <button class="primary" id="doneBtn" onclick="finishCollect()" ${allIn && cur.photo ? '' : 'disabled'}>${I('check')}${t('finish')}</button>`;
+}
+function startScale() {
+  clearInterval(scaleTimer);
+  const w = cur.waste[cur.active];
+  const target = +(1.5 + Math.random() * 4).toFixed(1);
+  let v = 0, stable = 0;
+  scaleTimer = setInterval(() => {
+    v += (target - v) * 0.35 + (Math.random() - 0.5) * 0.15;
+    const shown = Math.abs(v - target) < 0.08 ? target : v;
+    const el = $('liveNum');
+    if (!el) { clearInterval(scaleTimer); return; }
+    el.innerHTML = `${shown.toFixed(1)} <small>kg</small>`;
+    stable = Math.abs(v - target) < 0.08 ? stable + 1 : 0;
+    if (stable >= 5) {                         // steady ~2 s → lock it
+      clearInterval(scaleTimer);
+      $('liveState').innerHTML = `${I('check')}${t('locked_w')}`;
+      $('liveState').style.color = 'var(--done)';
+      const card = $('wt-' + w);
+      card.insertAdjacentHTML('beforeend', `<div class="wt-actions">
+        <button class="btn-out" onclick="startScale()">${t('retry')}</button>
+        <button class="btn-solid" onclick="lockWeight('${w}',${target})">${t('use_weight')}</button></div>`);
+      card.querySelector('.wt-actions').remove();
+    }
+  }, 380);
+}
+function lockWeight(w, kg) {
+  cur.weights[w] = kg;
+  cur.active++;
+  drawWeights();
+  if (cur.active < cur.waste.length) startScale();
+}
+function typeWeight(w) {
+  const v = prompt(t('type_weight') + ' (kg)', '');
+  const kg = parseFloat(v);
+  if (!isNaN(kg) && kg > 0) { clearInterval(scaleTimer); lockWeight(w, kg); }
+}
+function photoBtn() {
+  return `<button class="photo ${cur.photo ? 'ok' : ''}" onclick="takePhoto()">${cur.photo ? '<span class="thumb"></span>' + t('photo_ok') : I('camera') + t('photo')}</button>`;
+}
+function takePhoto() {
+  cur.photo = true;
+  const b = document.querySelector('.photo');
+  b.outerHTML = photoBtn();
+  const done = $('doneBtn');
+  if (done && (!cur.reason || cur.reasonReady)) done.disabled = false;
+  if (cur.mode === 'problem' && cur.reason) $('saveBtn').disabled = false;
+}
+function finishCollect() {
+  const s = cur.stop;
+  const total = s.kind === 'bin' ? parseFloat(($('binKg') || {}).value) || null
+    : Object.values(cur.weights).reduce((a, b) => a + b, 0);
+  s.state = 'done';
+  s.kg = total ? +total.toFixed(1) : null;
+  s.homeNow = false;
+  closeSheet();
+  celebrate(t('collected'), s.kg ? s.kg + ' kg' : '');
+}
+
+/* Later / Not available: icon reason chips, photo required for Not available. */
+function reasonStep(mode) {
+  cur.mode = mode;
+  const opts = mode === 'later' ? ['r_notready', 'r_comeback', 'r_nobody'] : ['r_locked', 'r_nobody', 'r_refused', 'r_nowaste'];
+  $('sheetBody').innerHTML = `<p style="font-size:15px;font-weight:700;margin-bottom:10px">${t('why')}</p>
+    <div class="reasons">${opts.map(o => `<button onclick="pickReason(this,'${o}')">${t(o)}</button>`).join('')}</div>
+    ${mode === 'problem' ? photoBtn() : ''}
+    <button class="primary ${mode === 'problem' ? 'danger' : ''}" id="saveBtn" onclick="saveReason()" disabled>${t('save')}</button>`;
+}
+function pickReason(btn, r) {
+  document.querySelectorAll('.reasons button').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  cur.reason = r;
+  $('saveBtn').disabled = cur.mode === 'problem' && !cur.photo;
+}
+function saveReason() {
+  cur.stop.state = cur.mode;
+  cur.stop.homeNow = false;
+  closeSheet();
+  toast(`${cur.stop.name}: ${t(cur.mode)}`, cur.mode === 'later' ? 'later' : 'x');
+  render();
+}
+
+function celebrate(title, sub) {
+  const n = nextStop();
+  const el = $('success');
+  el.innerHTML = `<div class="big">${I('check')}</div><div>${title}</div><small>${sub}</small>
+    ${n ? `<small>${t('next_up')} ${n.name}</small>` : `<small>${t('all_done')}</small>`}`;
+  el.classList.add('show');
+  if (navigator.vibrate) navigator.vibrate(60);
+  setTimeout(() => { el.classList.remove('show'); render(); }, 1300);
+}
+
+/* ── Trip lifecycle ──────────────────────────────────────────────────── */
+function startTrip() { S.started = true; toast(t('start') + ' ✓', 'truck'); render(); }
+function askEnd() {
+  openSheet(`<h2>${t('end_q')}</h2><p>${t('end_q_sub')}</p>`,
+    `<div class="twobtn"><button class="btn-out" onclick="closeSheet()">${t('cancel')}</button>
+     <button class="btn-solid" onclick="endTrip()">${t('end')}</button></div>`);
+}
+function endTrip() {
+  closeSheet();
+  S.ended = true;
+  celebrate(t('trip_done'), `${resolved()}/${S.stops.length} ${t('stops')}`);
+}
+function askEarly() {
+  const left = S.stops.filter(s => s.state === 'todo').length;
+  const opts = ['e_full', 'e_shift', 'e_road', 'e_weigh', 'e_other'];
+  openSheet(`<h2>${t('early_q')}</h2><p>${left} ${t('early_sub')}</p>`,
+    `<div class="reasons">${opts.map(o => `<button onclick="pickEarly(this,'${o}')">${t(o)}</button>`).join('')}</div>
+     <div id="otherBox"></div>
+     <button class="primary danger" id="sendBtn" onclick="sendEarly()" disabled>${t('send')}</button>`);
+}
+function pickEarly(btn, r) {
+  document.querySelectorAll('.reasons button').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  $('otherBox').innerHTML = r === 'e_other'
+    ? `<input class="input" id="otherTxt" placeholder="${t('other_hint')}" oninput="$('sendBtn').disabled=this.value.trim().length<10">`
+    : '';
+  $('sendBtn').disabled = r === 'e_other';
+}
+function sendEarly() { closeSheet(); S.blocker = 'retrip'; toast(t('waiting_sub'), 'clock'); render(); }
+
+/* ── Scan, report, logout ────────────────────────────────────────────── */
+function openScan() {
+  if (!S.started || S.ended || S.blocker || S.trip === 1) { toast(S.started ? t('no_stops') : t('start'), 'alert'); return; }
+  const el = $('scan');
+  el.innerHTML = `<button class="iconbtn close" onclick="closeScan()" aria-label="Close">${I('close')}</button>
+    <div class="cam" onclick="fakeScan()"><div class="frame"><i></i><div class="laser"></div></div></div>
+    <div class="hintbar">${t('scan_hint')}</div>
+    <div class="bar"><button onclick="toast('${t('torch')}','flash')">${I('flash')}${t('torch')}</button>
+      <button onclick="fakeScan()">${I('keyboard')}${t('typecode')}</button></div>`;
+  el.classList.add('show');
+  clearTimeout(openScan._t);
+  openScan._t = setTimeout(fakeScan, 1800);       // simulate a successful read
+}
+function fakeScan() {
+  clearTimeout(openScan._t);
+  if (!$('scan').classList.contains('show')) return;
+  closeScan();
+  const s = nextStop();
+  if (s) openCollect(s.id);
+}
+function closeScan() { $('scan').classList.remove('show'); clearTimeout(openScan._t); }
+
+function openReport() {
+  S.menu = false; renderChrome();
+  openSheet(`<h2>${t('report')}</h2>`, `<div class="tiles">
+    <button class="tile problem" onclick="reportBreakdown()"><span class="ic">${I('wrench')}</span><span>${t('breakdown')}<small>${t('breakdown_sub')}</small></span></button>
+    <button class="tile later" onclick="closeSheet();toast('${t('reported')}','clock')"><span class="ic">${I('clock')}</span><span>${t('delay')}<small>${t('delay_sub')}</small></span></button>
+    <button class="tile done" onclick="closeSheet();toast('Calling supervisor…','phone')"><span class="ic">${I('phone')}</span><span>${t('call_sup')}<small>${t('call_sup_sub')}</small></span></button></div>`);
+}
+function reportBreakdown() { closeSheet(); S.blocker = 'breakdown'; toast(t('reported'), 'alert'); go('home'); }
+function askLogout() {
+  S.menu = false; renderChrome();
+  openSheet(`<h2>${t('logout_q')}</h2><p>${t('logout_sub')}</p>`,
+    `<div class="twobtn"><button class="btn-out" onclick="closeSheet()">${t('cancel')}</button>
+     <button class="btn-solid" style="background:var(--problem)" onclick="closeSheet();toast('${t('logout')} ✓','logout')">${t('logout')}</button></div>`);
+}
+
+/* ── Global controls ─────────────────────────────────────────────────── */
+function setLang(l) {
+  lang = l;
+  document.documentElement.lang = l;
+  document.querySelectorAll('#langSeg button').forEach(b => b.classList.toggle('on', b.dataset.lang === l));
+  render();
+}
+function setTheme(m) {
+  S.theme = m;
+  $('screen').classList.toggle('dark', m === 'dark');
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.theme === m));
+  render();
+}
+document.querySelectorAll('#langSeg button').forEach(b => b.onclick = () => setLang(b.dataset.lang));
+document.querySelectorAll('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.theme));
+document.querySelectorAll('.presets button').forEach(b => b.onclick = () => preset(b.dataset.preset));
+
+function preset(p) {
+  closeSheet(); closeScan();
+  Object.assign(S, { tab:'home', trip:0, filter:'todo', started:false, ended:false, blocker:null, stops:freshStops() });
+  if (p !== 'fresh') {
+    S.started = true;
+    const marks = { 1:['done',6.2], 2:['done',3.4], 3:['done',12.8], 5:['later'] };
+    Object.entries(marks).forEach(([id, [st, kg]]) => Object.assign(S.stops[id - 1], { state:st, kg }));
+  }
+  if (p === 'almost') S.stops.forEach(s => { if (s.state === 'todo') Object.assign(s, { state:'done', kg:+(2 + Math.random() * 4).toFixed(1), homeNow:false }); });
+  if (p === 'breakdown') S.blocker = 'breakdown';
+  if (p === 'retrip') S.blocker = 'retrip';
+  render();
+}
+
+function render() {
+  renderChrome();
+  const views = { home:homeView, map:mapView, attendance:attendanceView, profile:profileView };
+  $('content').innerHTML = views[S.tab]();
+  $('content').style.padding = S.tab === 'map' ? '0' : '';
+  $('content').style.position = S.tab === 'map' ? 'relative' : '';
+}
+render();
+
+// Shortcuts for demos and screenshots: #running, #almost, #breakdown,
+// #retrip, #collect (opens the collect sheet), #map, #dark, #ta, #hi.
+(function fromHash() {
+  const h = location.hash.slice(1).split(',').filter(Boolean);
+  if (h.includes('dark')) setTheme('dark');
+  if (h.includes('ta')) setLang('ta');
+  if (h.includes('hi')) setLang('hi');
+  const p = h.find(x => ['fresh','running','almost','breakdown','retrip'].includes(x));
+  if (p) preset(p);
+  if (h.includes('collect')) { if (!S.started) preset('running'); openCollect(nextStop().id); }
+  if (h.includes('weigh')) { if (!S.started) preset('running'); openCollect(nextStop().id); collectStep(); }
+  if (h.includes('map')) { if (!S.started) preset('running'); go('map'); }
+})();
+</script>
+</body>
+</html>
