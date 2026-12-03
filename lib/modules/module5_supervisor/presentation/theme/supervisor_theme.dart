@@ -40,13 +40,13 @@ class SupervisorTheme {
   static const Color inputLine = Color(0xFFCBD5E1);
 
   // ── State colours (shared meaning with the driver app) ──────────────────
-  static const Color success = Color(0xFF16A34A);
+  static const Color success = Color(0xFF15803D);
   static const Color successSoft = Color(0xFFE8F6EE);
   static const Color info = Color(0xFF2563EB);
   static const Color infoSoft = Color(0xFFE8F0FE);
-  static const Color warning = Color(0xFFD97706);
+  static const Color warning = Color(0xFFB45309);
   static const Color warningSoft = Color(0xFFFEF3E2);
-  static const Color danger = Color(0xFFDC2626);
+  static const Color danger = Color(0xFFC81E1E);
   static const Color dangerSoft = Color(0xFFFDECEC);
   static const Color neutral = Color(0xFF64748B);
   static const Color neutralSoft = Color(0xFFEEF1F5);

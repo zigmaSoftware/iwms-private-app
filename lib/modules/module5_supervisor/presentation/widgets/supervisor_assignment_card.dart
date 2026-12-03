@@ -4,16 +4,18 @@ import 'package:intl/intl.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart'
     show OperatorTripCrew, OperatorTripCrewMember;
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_crew_detail_sheet.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_trip_alerts_sheet.dart';
 
 /// Card representing one daily trip assignment in the supervisor's zones.
 ///
-/// "Midnight Stack" (variant 01 in the trip-card variants artifact): status
-/// and time, route, one big progress figure with a bar, a quiet crew line,
-/// one primary action plus a ⋯ menu, and a single alerts row along the
-/// bottom that opens [SupervisorTripAlertsSheet]. A completed trip collapses
-/// to one row unless [historical].
+/// Captain 2 · Supervisor trip card: a flat white card whose 4px left edge is
+/// the status colour; status pill and time (overdue starts in red), route,
+/// one big progress figure with a bar, the driver and plate, one primary
+/// action plus a ⋯ menu, and a single alerts strip along the bottom that
+/// opens [SupervisorTripAlertsSheet]. A completed trip collapses to one row
+/// unless [historical].
 class SupervisorAssignmentCard extends StatelessWidget {
   const SupervisorAssignmentCard({
     super.key,
@@ -71,8 +73,10 @@ class SupervisorAssignmentCard extends StatelessWidget {
         : a.alerts(serverNow!);
     final primary = _primary();
     final menu = _menu();
-    return _MidnightShell(
+    final overdue = _overdue(alerts);
+    return _CardShell(
       onTap: onTap,
+      edge: status.tone.solid,
       footer: alerts.isEmpty
           ? null
           : _AlertsFooter(
@@ -88,7 +92,12 @@ class SupervisorAssignmentCard extends StatelessWidget {
               ),
             ),
       children: [
-        _StatusRow(status: status, time: _timeText(), timeIcon: _timeIcon),
+        _StatusRow(
+          status: status,
+          time: overdue ?? _timeText(),
+          timeIcon: overdue != null ? Icons.alarm_rounded : _timeIcon,
+          timeColor: overdue != null ? SupervisorTheme.danger : null,
+        ),
         _RouteTitle(title: _title, waste: _waste),
         if (a.stops.isNotEmpty) _progress(status.tone),
         _crewRow(context),
@@ -143,6 +152,29 @@ class SupervisorAssignmentCard extends StatelessWidget {
           'Scheduled', Icons.schedule_rounded, _Tone.info);
     }
     return _RouteStatus(a.statusLabel, Icons.info_rounded, _Tone.neutral);
+  }
+
+  /// "Due 06:30 · overdue 40m" when the start is late (the bloc's
+  /// start-overdue alert is present), else null.
+  String? _overdue(List<SupervisorTripAlert> alerts) {
+    final a = assignment;
+    if (!a.isScheduled ||
+        !alerts.any((x) => x.kind == TripAlertKind.startOverdue)) {
+      return null;
+    }
+    final due = _hhmm(a.scheduledTime);
+    final parts = due.split(':');
+    final now = serverNow ?? DateTime.now();
+    final h = parts.isNotEmpty ? int.tryParse(parts[0]) : null;
+    final m = parts.length > 1 ? int.tryParse(parts[1]) : null;
+    if (h == null || m == null) return due.isEmpty ? 'Start overdue' : 'Due $due · overdue';
+    final day = a.tripDate ?? now;
+    final late = now.difference(DateTime(day.year, day.month, day.day, h, m));
+    if (late.inMinutes <= 0) return 'Due $due · overdue';
+    final lateText = late.inHours > 0
+        ? '${late.inHours}h ${late.inMinutes.remainder(60)}m'
+        : '${late.inMinutes}m';
+    return 'Due $due · overdue $lateText';
   }
 
   IconData get _timeIcon => assignment.isScheduled
@@ -214,11 +246,15 @@ class SupervisorAssignmentCard extends StatelessWidget {
                   TextSpan(
                     text: '$done',
                     style: const TextStyle(
-                        fontSize: 28, fontWeight: FontWeight.w700, height: 1.1),
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        height: 1.1,
+                        color: SupervisorTheme.strongText),
                   ),
                   TextSpan(
                     text: ' of $total $noun',
-                    style: const TextStyle(fontSize: 14, color: _Palette.muted),
+                    style: const TextStyle(
+                        fontSize: 14, color: SupervisorTheme.mutedText),
                   ),
                 ]),
                 style: const TextStyle(
@@ -227,13 +263,15 @@ class SupervisorAssignmentCard extends StatelessWidget {
             ),
             if (kg > 0) ...[
               const SizedBox(width: 10),
-              const Icon(Icons.scale_rounded, size: 16, color: _Palette.muted),
+              const Icon(Icons.scale_rounded,
+                  size: 16, color: SupervisorTheme.mutedText),
               const SizedBox(width: 4),
               Text(
                 _kg(kg),
                 style: const TextStyle(
                   fontSize: 15,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w600,
+                  color: SupervisorTheme.strongText,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -275,15 +313,13 @@ class SupervisorAssignmentCard extends StatelessWidget {
           ),
         ),
         if (missed > 0) ...[
-          const SizedBox(width: 10),
-          const Icon(Icons.person_off_rounded,
-              size: 16, color: _Palette.warnInk),
-          const SizedBox(width: 4),
-          Text('$missed unavailable',
-              style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: _Palette.warnInk)),
+          const SizedBox(width: 8),
+          SPill(
+            label: '$missed not available',
+            color: SupervisorTheme.warning,
+            soft: SupervisorTheme.warningSoft,
+            icon: Icons.person_off_rounded,
+          ),
         ],
       ],
     );
@@ -382,7 +418,8 @@ class SupervisorPlanCard extends StatelessWidget {
         ? _Action(Icons.person_add_rounded, 'Assign trip', onAssign!,
             enabled: enabled)
         : null;
-    return _MidnightShell(
+    return _CardShell(
+      edge: status.tone.solid,
       children: [
         _StatusRow(
           status: status,
@@ -395,7 +432,7 @@ class SupervisorPlanCard extends StatelessWidget {
           _MetaLine(
             icon: Icons.error_rounded,
             text: plan.blockingReason!,
-            color: _Palette.warnInk,
+            color: SupervisorTheme.warning,
           ),
         if (primary != null || menu.isNotEmpty)
           _ActionsRow(primary: primary, menu: menu),
@@ -414,7 +451,7 @@ class SupervisorPlanCard extends StatelessWidget {
       };
 }
 
-/// "Today · 4 routes            ⓘ 1 needs attention" above the stacked cards.
+/// "Routes · 8 ……… 2 need attention" above the stacked cards.
 class SupervisorRoutesSummary extends StatelessWidget {
   const SupervisorRoutesSummary({
     super.key,
@@ -427,41 +464,22 @@ class SupervisorRoutesSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const muted = Color(0xFF63615C);
-    const danger = Color(0xFFB42323);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.today_rounded, size: 18, color: muted),
-            const SizedBox(width: 6),
-            Text.rich(
-              TextSpan(children: [
-                const TextSpan(
-                    text: 'Today',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                TextSpan(text: ' · $routes routes'),
-              ]),
-              style: const TextStyle(fontSize: 14, color: Color(0xFF070707)),
+    return SSectionHeader(
+      title: "Today's routes",
+      count: routes,
+      trailing: needsAttention > 0
+          ? SPill(
+              label: '$needsAttention need${needsAttention == 1 ? 's' : ''} attention',
+              color: SupervisorTheme.danger,
+              soft: SupervisorTheme.dangerSoft,
+              icon: Icons.error_rounded,
+            )
+          : const SPill(
+              label: 'All on track',
+              color: SupervisorTheme.success,
+              soft: SupervisorTheme.successSoft,
+              icon: Icons.check_circle_rounded,
             ),
-          ]),
-          if (needsAttention > 0)
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.error_rounded, size: 16, color: danger),
-              const SizedBox(width: 4),
-              Text('$needsAttention needs attention',
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: danger)),
-            ]),
-        ],
-      ),
     );
   }
 }
@@ -469,28 +487,36 @@ class SupervisorRoutesSummary extends StatelessWidget {
 // ── Palette ────────────────────────────────────────────────────────────
 
 class _Palette {
-  static const fg = Colors.white;
-  static const muted = Color(0xFFBCBEDC);
-  static const line = Color(0x21FFFFFF); // white 13%
-  static const track = Color(0x29FFFFFF); // white 16%
-  static const chip = Color(0x1AFFFFFF); // white 10%
-  static const warnInk = Color(0xFFF6D089);
-  static const onWhite = Color(0xFF2722B9);
-  static const radius = BorderRadius.all(Radius.circular(20));
-  static const shadow = [
-    BoxShadow(color: Color(0x470E1023), blurRadius: 10, offset: Offset(0, 2)),
-  ];
+  static const fg = SupervisorTheme.strongText;
+  static const muted = SupervisorTheme.mutedText;
+  static const line = SupervisorTheme.hairline;
+  static const track = SupervisorTheme.surfaceMuted;
+  static const radius = SupervisorTheme.cardRadius;
 }
 
-/// Status colours on the dark card: [ink] for text, [solid] for bars and
-/// dots, [soft] for pill and badge fills.
+/// Status colours from the shared state palette: [ink] for text, [solid] for
+/// the card edge, bars and dots, [soft] for pill and strip fills.
 enum _Tone {
-  accent(Color(0xFFCBC8FF), Color(0xFF8F8AFF), Color(0x388F8AFF)),
-  ok(Color(0xFF86E3BE), Color(0xFF3CC48F), Color(0x2E3CC48F)),
-  warn(Color(0xFFF6D089), Color(0xFFE8AE3C), Color(0x2EE8AE3C)),
-  info(Color(0xFFB3CAFF), Color(0xFF6E9BFF), Color(0x336E9BFF)),
-  danger(Color(0xFFFFB0B0), Color(0xFFF06363), Color(0x38F06363)),
-  neutral(Color(0xFFD5D6EA), Color(0xFF9C9EBC), Color(0x1AFFFFFF));
+  /// Running / next — blue.
+  accent(SupervisorTheme.info, SupervisorTheme.info, SupervisorTheme.infoSoft),
+
+  /// Done — green.
+  ok(SupervisorTheme.success, SupervisorTheme.success,
+      SupervisorTheme.successSoft),
+
+  /// Waiting — amber.
+  warn(SupervisorTheme.warning, SupervisorTheme.warning,
+      SupervisorTheme.warningSoft),
+
+  /// Scheduled / not started — grey (it's not late yet).
+  info(SupervisorTheme.mutedText, SupervisorTheme.neutral,
+      SupervisorTheme.neutralSoft),
+
+  /// Problem — red.
+  danger(SupervisorTheme.danger, SupervisorTheme.danger,
+      SupervisorTheme.dangerSoft),
+  neutral(SupervisorTheme.mutedText, SupervisorTheme.neutral,
+      SupervisorTheme.neutralSoft);
 
   const _Tone(this.ink, this.solid, this.soft);
   final Color ink;
@@ -521,57 +547,66 @@ class _Action {
 
 // ── Building blocks ────────────────────────────────────────────────────
 
-class _MidnightShell extends StatelessWidget {
-  const _MidnightShell({required this.children, this.footer, this.onTap});
+/// Flat white card, hairline border, soft shadow, 4px status edge on the
+/// left; the alerts strip (if any) spans the full width underneath.
+class _CardShell extends StatelessWidget {
+  const _CardShell({
+    required this.children,
+    required this.edge,
+    this.footer,
+    this.onTap,
+  });
 
   final List<Widget> children;
+  final Color edge;
   final Widget? footer;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
+        color: SupervisorTheme.surface,
         borderRadius: _Palette.radius,
-        boxShadow: _Palette.shadow,
+        border: Border.all(color: SupervisorTheme.hairline),
+        boxShadow: SupervisorTheme.softShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
         clipBehavior: Clip.antiAlias,
         borderRadius: _Palette.radius,
-        child: Ink(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment.topLeft,
-              radius: 1.4,
-              colors: [Color(0xFF2E3285), Color(0xFF161838), Color(0xFF0E1023)],
-              stops: [0, .58, 1],
-            ),
-          ),
-          child: DefaultTextStyle.merge(
-            style:
-                const TextStyle(color: _Palette.fg, fontSize: 14, height: 1.35),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                InkWell(
-                  onTap: onTap,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var i = 0; i < children.length; i++) ...[
-                          if (i > 0) const SizedBox(height: 12),
-                          children[i],
-                        ],
-                      ],
-                    ),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(color: _Palette.fg, fontSize: 14, height: 1.35),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: onTap,
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(width: 4, color: edge),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < children.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 12),
+                                children[i],
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                if (footer != null) footer!,
-              ],
-            ),
+              ),
+              if (footer != null) footer!,
+            ],
           ),
         ),
       ),
@@ -584,14 +619,17 @@ class _StatusRow extends StatelessWidget {
     required this.status,
     required this.time,
     required this.timeIcon,
+    this.timeColor,
   });
 
   final _RouteStatus status;
   final String time;
   final IconData timeIcon;
+  final Color? timeColor;
 
   @override
   Widget build(BuildContext context) {
+    final c = timeColor ?? _Palette.muted;
     // Pill left, time right; at large text sizes the time drops to its own
     // line instead of squeezing the pill.
     return Wrap(
@@ -600,56 +638,32 @@ class _StatusRow extends StatelessWidget {
       spacing: 10,
       runSpacing: 6,
       children: [
-        _Pill(status: status),
+        SPill(
+          label: status.label,
+          icon: status.icon,
+          color: status.tone.ink,
+          soft: status.tone.soft,
+        ),
         if (time.isNotEmpty)
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(timeIcon, size: 16, color: _Palette.muted),
+              Icon(timeIcon, size: 16, color: c),
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
                   time,
-                  style: const TextStyle(fontSize: 12, color: _Palette.muted),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: c,
+                    fontWeight:
+                        timeColor == null ? FontWeight.w500 : FontWeight.w700,
+                  ),
                 ),
               ),
             ],
           ),
       ],
-    );
-  }
-}
-
-class _Pill extends StatelessWidget {
-  const _Pill({required this.status});
-
-  final _RouteStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 26),
-      padding: const EdgeInsets.fromLTRB(7, 2, 10, 2),
-      decoration: BoxDecoration(
-        color: status.tone.soft,
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(status.icon, size: 16, color: status.tone.ink),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              status.label,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: status.tone.ink),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -670,7 +684,8 @@ class _RouteTitle extends StatelessWidget {
         if (waste.isNotEmpty)
           TextSpan(
               text: ' · $waste',
-              style: const TextStyle(fontWeight: FontWeight.w500)),
+              style: const TextStyle(
+                  fontWeight: FontWeight.w500, color: _Palette.muted)),
       ]),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
@@ -711,7 +726,7 @@ class _Bar extends StatelessWidget {
   }
 }
 
-/// "👤 Ashish Kasana · [UP 16 KT 1912]" — quiet, wraps as one sentence.
+/// "👤 Ashish Kasana  [UP 16 KT 1912]" — driver then the number plate.
 class _CrewLine extends StatelessWidget {
   const _CrewLine({
     required this.icon,
@@ -732,53 +747,40 @@ class _CrewLine extends StatelessWidget {
     final raw = vehicleNo.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
     final m = _plate.firstMatch(raw);
     final plate = m == null ? vehicleNo : '${m[1]} ${m[2]} ${m[3]} ${m[4]}';
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 6,
       children: [
-        if (icon != null) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 16, color: _Palette.muted),
-          ),
-          const SizedBox(width: 5),
-        ],
-        Expanded(
-          child: Text.rich(
-            TextSpan(children: [
-              TextSpan(text: lead, style: leadStyle),
-              if (plate.isNotEmpty) ...[
-                const TextSpan(text: '  ·  '),
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: _Palette.line),
-                    ),
-                    child: Text(
-                      plate,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: .36,
-                        color: _Palette.muted,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ]),
-            style: const TextStyle(fontSize: 12, color: _Palette.muted),
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: _Palette.muted),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                lead,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: leadStyle ??
+                    const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: _Palette.fg),
+              ),
+            ),
+          ],
         ),
+        if (plate.isNotEmpty) SPlateChip(plate),
       ],
     );
   }
 }
 
-/// "Team: (●●●) ASHI‑CHRE‑01 · [UP 16 KT 1912]" — the plan team's faces,
-/// its code, and the vehicle. Tapping the faces opens the crew sheet.
+/// "Team: (●●●) ASHI‑CHRE‑01 [UP 16 KT 1912]" — the plan team's faces, its
+/// code, and the vehicle. Tapping the faces opens the crew sheet.
 class _TeamLine extends StatelessWidget {
   const _TeamLine({required this.plan});
 
@@ -808,9 +810,6 @@ class _TeamLine extends StatelessWidget {
           : 'No team assigned',
       child: Row(
         children: [
-          const Text('Team:',
-              style: TextStyle(fontSize: 12, color: _Palette.muted)),
-          const SizedBox(width: 8),
           if (assigned && faces.isNotEmpty) ...[
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -819,20 +818,24 @@ class _TeamLine extends StatelessWidget {
                   : () => SupervisorCrewDetailSheet.show(context, crew),
               child: _AvatarStack(faces: faces),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
+          ] else ...[
+            const Icon(Icons.groups_outlined, size: 18, color: _Palette.muted),
+            const SizedBox(width: 6),
           ],
           Expanded(
             child: _CrewLine(
               icon: null,
               lead: assigned
                   // Non-breaking hyphens keep "ASHI-CHRE-01" whole.
-                  ? plan.teamCode.replaceAll('-', '\u2011')
-                  : 'Not assigned',
+                  ? plan.teamCode.replaceAll('-', '‑')
+                  : 'No team assigned',
               vehicleNo: vehicle,
-              leadStyle: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: _Palette.fg),
+              leadStyle: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: assigned ? _Palette.fg : SupervisorTheme.warning,
+              ),
             ),
           ),
         ],
@@ -859,15 +862,14 @@ class _TeamLine extends StatelessWidget {
   }
 }
 
-/// Overlapping 26px face circles; at most three, then "+N".
+/// Overlapping 30px face circles; at most three, then "+N".
 class _AvatarStack extends StatelessWidget {
   const _AvatarStack({required this.faces});
 
   final List<({String initials, String? photoUrl, String name})> faces;
 
-  static const _size = 26.0;
-  static const _step = 18.0; // 8px overlap
-  static const _ring = Color(0xFF1A1C44); // the card behind the avatars
+  static const _size = 30.0;
+  static const _step = 21.0; // 9px overlap
 
   @override
   Widget build(BuildContext context) {
@@ -885,10 +887,10 @@ class _AvatarStack extends StatelessWidget {
             Positioned(
               left: _step * shown.length,
               child: _circle(
-                color: _Palette.chip,
+                color: SupervisorTheme.surfaceMuted,
                 child: Text('+$extra',
                     style: const TextStyle(
-                        fontSize: 10,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: _Palette.fg)),
               ),
@@ -900,13 +902,13 @@ class _AvatarStack extends StatelessWidget {
 
   Widget _face(({String initials, String? photoUrl, String name}) f) {
     final initials = Text(f.initials,
-        style: TextStyle(
-            fontSize: 10,
+        style: const TextStyle(
+            fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: _Tone.accent.ink));
+            color: SupervisorTheme.accent));
     final url = f.photoUrl;
     return _circle(
-      color: const Color(0xFF2E3285),
+      color: SupervisorTheme.accentSoft,
       child: url == null || url.isEmpty
           ? initials
           : Image.network(
@@ -927,7 +929,7 @@ class _AvatarStack extends StatelessWidget {
         decoration: BoxDecoration(
           color: color,
           shape: BoxShape.circle,
-          border: Border.all(color: _ring, width: 2),
+          border: Border.all(color: SupervisorTheme.surface, width: 2),
         ),
         child: child,
       );
@@ -946,13 +948,13 @@ class _MetaLine extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 16, color: c),
+        Icon(icon, size: 18, color: c),
         const SizedBox(width: 6),
         Expanded(
           child: Text(text,
               style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: color == null ? FontWeight.w400 : FontWeight.w500,
+                  fontSize: 13,
+                  fontWeight: color == null ? FontWeight.w500 : FontWeight.w600,
                   color: c)),
         ),
       ],
@@ -973,31 +975,11 @@ class _ActionsRow extends StatelessWidget {
       children: [
         if (p != null)
           Expanded(
-            child: FilledButton(
+            child: SPrimaryButton(
+              label: p.label,
+              icon: p.icon,
+              expand: true,
               onPressed: p.enabled ? p.onPressed : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: _Palette.onWhite,
-                disabledBackgroundColor: const Color(0x99FFFFFF),
-                minimumSize: const Size.fromHeight(44),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-                textStyle:
-                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(p.icon, size: 18),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(p.label,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                ],
-              ),
             ),
           )
         else
@@ -1029,24 +1011,28 @@ class _MoreButton extends StatelessWidget {
     final picked = await showMenu<int>(
       context: context,
       position: position,
-      color: const Color(0xFFFBFAF7),
-      elevation: 8,
-      constraints: const BoxConstraints(minWidth: 200),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      color: SupervisorTheme.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      constraints: const BoxConstraints(minWidth: 220),
+      shape: const RoundedRectangleBorder(
+        borderRadius: SupervisorTheme.controlRadius,
+        side: BorderSide(color: SupervisorTheme.hairline),
+      ),
       items: [
         for (var i = 0; i < items.length; i++)
           PopupMenuItem<int>(
             value: i,
-            height: 44,
+            height: SupervisorTheme.minTap,
             child: Row(children: [
-              Icon(items[i].icon, size: 20, color: const Color(0xFF63615C)),
-              const SizedBox(width: 10),
+              Icon(items[i].icon, size: 22, color: _Palette.muted),
+              const SizedBox(width: 12),
               Flexible(
                 child: Text(items[i].label,
                     style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF070707))),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: _Palette.fg)),
               ),
             ]),
           ),
@@ -1058,23 +1044,24 @@ class _MoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox.square(
-      dimension: 44,
+      dimension: SupervisorTheme.minTap,
       child: IconButton(
         tooltip: 'More actions',
         onPressed: () => _open(context),
         style: IconButton.styleFrom(
-          backgroundColor: _Palette.chip,
+          backgroundColor: SupervisorTheme.surface,
           foregroundColor: _Palette.fg,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          side: const BorderSide(color: SupervisorTheme.inputLine),
+          shape: const RoundedRectangleBorder(
+              borderRadius: SupervisorTheme.controlRadius),
         ),
-        icon: const Icon(Icons.more_horiz_rounded, size: 20),
+        icon: const Icon(Icons.more_horiz_rounded, size: 22),
       ),
     );
   }
 }
 
-/// The single alerts row along the card's bottom edge. Its colour follows
+/// The single alerts strip along the card's bottom edge. Its colour follows
 /// the most severe alert, and its label names that alert so one breakdown
 /// is never drowned out by 47 customers waiting.
 class _AlertsFooter extends StatelessWidget {
@@ -1089,9 +1076,9 @@ class _AlertsFooter extends StatelessWidget {
     final top = alerts.first; // sorted most severe first
     final severity = top.severity;
     final tone = _Tone.ofSeverity(severity);
-    final ink = severity == TripAlertSeverity.info ? _Palette.muted : tone.ink;
+    final ink = tone.ink;
     final label = severity == TripAlertSeverity.info
-        ? 'For your info'
+        ? 'For your info · ${top.short}'
         : count > 1
             ? '${top.short} · +${count - 1} more'
             : top.short;
@@ -1124,19 +1111,17 @@ class _AlertsFooter extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
                             color: ink)),
                   ),
                   const SizedBox(width: 10),
-                  Text('$count ${count == 1 ? 'alert' : 'alerts'}',
+                  Text(severity == TripAlertSeverity.info ? 'View' : 'Review',
                       style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: ink,
-                          fontFeatures: const [FontFeature.tabularFigures()])),
-                  const SizedBox(width: 2),
-                  Icon(Icons.chevron_right_rounded, size: 18, color: ink),
+                          color: ink)),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: ink),
                 ],
               ),
             ),
@@ -1163,73 +1148,61 @@ class _CompletedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const tone = _Tone.ok;
-    return Container(
-      decoration: const BoxDecoration(
-          borderRadius: _Palette.radius, boxShadow: _Palette.shadow),
-      child: Material(
-        color: const Color(0xFF1B1D3D),
-        borderRadius: _Palette.radius,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                      color: tone.soft,
-                      borderRadius: BorderRadius.circular(11.5)),
-                  child: Icon(Icons.check_circle_rounded,
-                      size: 20, color: tone.ink),
+    return SCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40),
+        child: Row(children: [
+          const SIconSquare(
+            icon: Icons.check_circle_rounded,
+            color: SupervisorTheme.success,
+            soft: SupervisorTheme.successSoft,
+            size: 40,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: title),
+                    if (waste.isNotEmpty)
+                      TextSpan(
+                          text: ' · $waste',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w500,
+                              color: _Palette.muted)),
+                  ]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: _Palette.fg),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text.rich(
-                        TextSpan(children: [
-                          TextSpan(text: title),
-                          if (waste.isNotEmpty)
-                            TextSpan(
-                                text: ' · $waste',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w500)),
-                        ]),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 14,
+                const SizedBox(height: 2),
+                Text.rich(
+                  TextSpan(children: [
+                    const TextSpan(
+                        text: 'Completed',
+                        style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: _Palette.fg),
-                      ),
-                      Text.rich(
-                        TextSpan(children: [
-                          TextSpan(
-                              text: 'Completed',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: tone.ink)),
-                          if (summary.isNotEmpty) TextSpan(text: ' · $summary'),
-                        ]),
-                        style: const TextStyle(
-                            fontSize: 12,
-                            color: _Palette.muted,
-                            fontFeatures: [FontFeature.tabularFigures()]),
-                      ),
-                    ],
-                  ),
+                            color: SupervisorTheme.success)),
+                    if (summary.isNotEmpty) TextSpan(text: ' · $summary'),
+                  ]),
+                  style: const TextStyle(
+                      fontSize: 13,
+                      color: _Palette.muted,
+                      fontFeatures: [FontFeature.tabularFigures()]),
                 ),
-                const Icon(Icons.chevron_right_rounded, color: _Palette.muted),
-              ]),
+              ],
             ),
           ),
-        ),
+          const Icon(Icons.chevron_right_rounded,
+              color: SupervisorTheme.faintText),
+        ]),
       ),
     );
   }
@@ -1256,11 +1229,11 @@ class _SuspendedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
       decoration: BoxDecoration(
-        color: const Color(0xFF1C1D33),
+        color: SupervisorTheme.surfaceMuted,
         borderRadius: _Palette.radius,
-        border: Border.all(color: const Color(0x24FFFFFF)),
+        border: Border.all(color: SupervisorTheme.hairline),
       ),
       child: DefaultTextStyle.merge(
         style: const TextStyle(color: _Palette.fg, height: 1.35),
@@ -1268,27 +1241,25 @@ class _SuspendedCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(children: [
-              const Icon(Icons.block_rounded, size: 16, color: _Palette.muted),
-              const SizedBox(width: 5),
-              const Expanded(
-                child: Text('No collection today',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _Palette.muted)),
+              const SPill(
+                label: 'No collection today',
+                icon: Icons.block_rounded,
+                color: SupervisorTheme.mutedText,
+                soft: SupervisorTheme.surface,
               ),
+              const Spacer(),
               if (menu.isNotEmpty) _MoreButton(items: menu),
             ]),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             _RouteTitle(title: title, waste: waste, muted: true),
             const SizedBox(height: 8),
             Row(children: [
-              Icon(reasonIcon, size: 18, color: _Palette.fg),
-              const SizedBox(width: 6),
+              Icon(reasonIcon, size: 20, color: _Palette.fg),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(reason,
                     style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w500)),
+                        fontSize: 14, fontWeight: FontWeight.w600)),
               ),
             ]),
             if (notified != null) ...[

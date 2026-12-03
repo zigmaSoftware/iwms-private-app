@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_trip_map_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_assignment_card.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_assignment_detail_sheet.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_trip_actions_sheet.dart';
 
 class SupervisorTodayOperations extends StatefulWidget {
@@ -62,9 +63,8 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = error is SupervisorException
-            ? error.message
-            : 'Could not load today\'s Trip Plans.';
+        _error = friendlyError(error,
+            fallback: 'Could not load today\'s Trip Plans.');
         _loading = false;
       });
     }
@@ -73,11 +73,8 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
   Future<void> _assignPlans() async {
     final eligible = _plans.where((plan) => plan.needsAssignment).toList();
     if (eligible.isEmpty) return;
-    final selected = await showModalBottomSheet<List<String>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: SupervisorTheme.surface,
-      showDragHandle: true,
+    final selected = await SSheet.show<List<String>>(
+      context,
       builder: (_) => _AssignPlansSheet(plans: eligible),
     );
     if (selected == null || selected.isEmpty || !mounted) return;
@@ -88,11 +85,8 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
   }
 
   Future<void> _declareNoCollection(SupervisorPlanOption plan) async {
-    final decision = await showModalBottomSheet<_NoCollectionDecision>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: SupervisorTheme.surface,
-      showDragHandle: true,
+    final decision = await SSheet.show<_NoCollectionDecision>(
+      context,
       builder: (_) => _NoCollectionSheet(plan: plan),
     );
     if (decision == null || !mounted) return;
@@ -109,23 +103,15 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
   Future<void> _restoreService(SupervisorPlanOption plan) async {
     final noticeId = plan.notice?.uniqueId;
     if (noticeId == null || noticeId.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Restore today\'s collection?'),
-        content: Text(
-            '${plan.areaName} will return to Scheduled. Staff and affected customers will receive a correction.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Keep suspended')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Restore service')),
-        ],
-      ),
+    final confirmed = await SConfirmDialog.show(
+      context,
+      title: 'Restore today\'s collection?',
+      message:
+          '${plan.areaName} will return to Scheduled. Staff and affected customers will receive a correction.',
+      confirmLabel: 'Restore service',
+      cancelLabel: 'Keep suspended',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     await _submit(
       () => _repository.revokeNoCollection(noticeId,
           reason: 'Restored by supervisor'),
@@ -141,15 +127,13 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
       await _load(silent: true);
       await widget.onChanged();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(success)));
+      AppFlash.success(context, success);
     } catch (error) {
       if (!mounted) return;
-      final message = error is SupervisorException
-          ? error.message
-          : 'The operation could not be completed.';
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      AppFlash.error(
+          context,
+          friendlyError(error,
+              fallback: 'The operation could not be completed.'));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -158,24 +142,43 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const SizedBox(
-        height: 148,
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      return const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SSectionHeader(title: "Today's routes"),
+          SCard(child: SLoading(padding: EdgeInsets.all(24))),
+        ],
       );
     }
     if (_error != null) {
-      return _InlineMessage(
-        icon: Icons.cloud_off_outlined,
-        title: 'Today\'s operations unavailable',
-        message: _error!,
-        action: () => _load(),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SSectionHeader(title: "Today's routes"),
+          SBanner(
+            title: 'Today\'s routes unavailable',
+            message: _error!,
+            tone: SupervisorTone.problem,
+            icon: Icons.cloud_off_outlined,
+            actionLabel: 'Retry',
+            onAction: () => _load(),
+          ),
+        ],
       );
     }
     if (_plans.isEmpty) {
-      return const _InlineMessage(
-        icon: Icons.event_busy_outlined,
-        title: 'No Trip Plans under your supervision',
-        message: 'Approved Trip Plans assigned to you will appear here.',
+      return const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SSectionHeader(title: "Today's routes"),
+          SCard(
+            child: SEmpty(
+              icon: Icons.event_busy_outlined,
+              title: 'No Trip Plans under your supervision',
+              message: 'Approved Trip Plans assigned to you will appear here.',
+            ),
+          ),
+        ],
       );
     }
 
@@ -208,24 +211,17 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_plans.length > 1) ...[
-          SupervisorRoutesSummary(
-              routes: _plans.length, needsAttention: attention),
-          const SizedBox(height: 10),
-        ],
+        SupervisorRoutesSummary(
+            routes: _plans.length, needsAttention: attention),
         if (needs > 1) ...[
-          FilledButton.icon(
+          SPrimaryButton(
+            label: 'Assign today\'s trips ($needs)',
+            icon: Icons.playlist_add_check_rounded,
+            expand: true,
+            busy: _submitting,
             onPressed: _submitting ? null : _assignPlans,
-            icon: const Icon(Icons.playlist_add_check_rounded, size: 19),
-            label: Text('Assign today\'s trips ($needs)'),
-            style: FilledButton.styleFrom(
-              backgroundColor: SupervisorTheme.accent,
-              minimumSize: const Size.fromHeight(46),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
         ],
         for (final (i, r) in ordered.indexed) ...[
           if (i > 0) const SizedBox(height: 10),
@@ -328,58 +324,100 @@ class _AssignPlansSheetState extends State<_AssignPlansSheet> {
       widget.plans.map((plan) => plan.tripPlanId).toSet();
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Assign today\'s trips',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              const Text('Only approved routes scheduled for today are shown.',
-                  style: TextStyle(color: SupervisorTheme.mutedText)),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * .45),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: widget.plans
-                      .map((plan) => CheckboxListTile(
-                            value: _selected.contains(plan.tripPlanId),
-                            onChanged: (value) => setState(() => value == true
-                                ? _selected.add(plan.tripPlanId)
-                                : _selected.remove(plan.tripPlanId)),
-                            title: Text(plan.areaName,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700)),
-                            subtitle: Text(
-                                '${plan.collectionLabel} · ${plan.scheduledTime} · ${plan.vehicleNo}'),
-                            contentPadding: EdgeInsets.zero,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            activeColor: SupervisorTheme.accent,
-                          ))
-                      .toList(),
-                ),
+  Widget build(BuildContext context) {
+    final all = _selected.length == widget.plans.length;
+    return SSheet(
+      title: 'Assign today\'s trips',
+      subtitle: 'Only approved routes scheduled for today are shown.',
+      headerTrailing: STextButton(
+        label: all ? 'Clear' : 'Select all',
+        onPressed: () => setState(() => all
+            ? _selected.clear()
+            : _selected
+                .addAll(widget.plans.map((plan) => plan.tripPlanId))),
+      ),
+      actions: SPrimaryButton(
+        label: _selected.isEmpty
+            ? 'Select trips to assign'
+            : 'Assign ${_selected.length} ${_selected.length == 1 ? 'trip' : 'trips'}',
+        icon: Icons.playlist_add_check_rounded,
+        expand: true,
+        onPressed: _selected.isEmpty
+            ? null
+            : () => Navigator.pop(context, _selected.toList()),
+      ),
+      child: Column(
+        children: [
+          for (final plan in widget.plans)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _PlanCheckRow(
+                plan: plan,
+                checked: _selected.contains(plan.tripPlanId),
+                onChanged: (v) => setState(() => v
+                    ? _selected.add(plan.tripPlanId)
+                    : _selected.remove(plan.tripPlanId)),
               ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: _selected.isEmpty
-                    ? null
-                    : () => Navigator.pop(context, _selected.toList()),
-                icon: const Icon(Icons.playlist_add_check_rounded),
-                label: Text(
-                    'Assign ${_selected.length} ${_selected.length == 1 ? 'trip' : 'trips'}'),
-                style: FilledButton.styleFrom(
-                    backgroundColor: SupervisorTheme.accent,
-                    minimumSize: const Size.fromHeight(48)),
-              ),
-            ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanCheckRow extends StatelessWidget {
+  const _PlanCheckRow({
+    required this.plan,
+    required this.checked,
+    required this.onChanged,
+  });
+
+  final SupervisorPlanOption plan;
+  final bool checked;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final time = plan.scheduledTime.length > 5
+        ? plan.scheduledTime.substring(0, 5)
+        : plan.scheduledTime;
+    return SCard(
+      onTap: () => onChanged(!checked),
+      padding: const EdgeInsets.fromLTRB(6, 8, 12, 8),
+      borderColor: checked ? SupervisorTheme.accent : null,
+      color: checked ? SupervisorTheme.accentSoft : null,
+      child: Row(
+        children: [
+          Checkbox(
+            value: checked,
+            onChanged: (v) => onChanged(v ?? false),
+            activeColor: SupervisorTheme.accent,
+            materialTapTargetSize: MaterialTapTargetSize.padded,
           ),
-        ),
-      );
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(plan.areaName,
+                    style: SupervisorText.label
+                        .copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(
+                  [plan.collectionLabel, if (time.isNotEmpty) time]
+                      .join(' · '),
+                  style: SupervisorText.caption.copyWith(fontSize: 14),
+                ),
+              ],
+            ),
+          ),
+          if (plan.vehicleNo.isNotEmpty &&
+              plan.vehicleNo != 'Vehicle not assigned')
+            SPlateChip(plan.vehicleNo),
+        ],
+      ),
+    );
+  }
 }
 
 class _NoCollectionDecision {
@@ -397,14 +435,14 @@ class _NoCollectionSheet extends StatefulWidget {
 }
 
 class _NoCollectionSheetState extends State<_NoCollectionSheet> {
-  static const _reasons = <String, String>{
-    'WEATHER': 'Severe weather',
-    'FLOOD': 'Flooding',
-    'HOLIDAY': 'Public holiday',
-    'STAFF_UNAVAILABLE': 'Staff unavailable',
-    'VEHICLE_TECHNICAL': 'Vehicle or technical issue',
-    'SAFETY': 'Safety issue',
-    'OTHER': 'Other',
+  static const _reasons = <String, (String, IconData)>{
+    'WEATHER': ('Severe weather', Icons.thunderstorm_rounded),
+    'FLOOD': ('Flooding', Icons.flood_rounded),
+    'HOLIDAY': ('Public holiday', Icons.celebration_rounded),
+    'STAFF_UNAVAILABLE': ('Staff unavailable', Icons.person_off_rounded),
+    'VEHICLE_TECHNICAL': ('Vehicle or technical issue', Icons.build_rounded),
+    'SAFETY': ('Safety issue', Icons.health_and_safety_rounded),
+    'OTHER': ('Other', Icons.more_horiz_rounded),
   };
   String? _reason;
   final _note = TextEditingController();
@@ -415,125 +453,62 @@ class _NoCollectionSheetState extends State<_NoCollectionSheet> {
     super.dispose();
   }
 
+  bool get _valid =>
+      _reason != null && !(_reason == 'OTHER' && _note.text.trim().isEmpty);
+
   @override
-  Widget build(BuildContext context) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-              20, 4, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) {
+    return SSheet(
+      title: 'No collection today',
+      subtitle: '${widget.plan.areaName} · ${widget.plan.collectionLabel}',
+      actions: SPrimaryButton(
+        label: 'Confirm and notify',
+        icon: Icons.campaign_outlined,
+        color: SupervisorTheme.danger,
+        expand: true,
+        onPressed: !_valid
+            ? null
+            : () => Navigator.pop(
+                context, _NoCollectionDecision(_reason!, _note.text.trim())),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Reason', style: SupervisorText.label),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              const Row(children: [
-                Icon(Icons.event_busy_outlined, color: SupervisorTheme.danger),
-                SizedBox(width: 9),
-                Text('No collection today',
-                    style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              ]),
-              const SizedBox(height: 6),
-              Text('${widget.plan.areaName} · ${widget.plan.collectionLabel}',
-                  style: const TextStyle(color: SupervisorTheme.mutedText)),
-              const SizedBox(height: 14),
-              DropdownButtonFormField<String>(
-                initialValue: _reason,
-                items: _reasons.entries
-                    .map((item) => DropdownMenuItem(
-                        value: item.key, child: Text(item.value)))
-                    .toList(),
-                onChanged: (value) => setState(() => _reason = value),
-                decoration: SupervisorTheme.inputDecoration('Reason'),
-                style: SupervisorTheme.inputTextStyle,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _note,
-                onChanged: (_) => setState(() {}),
-                maxLength: 500,
-                maxLines: 3,
-                style: SupervisorTheme.inputTextStyle,
-                decoration: SupervisorTheme.inputDecoration(_reason == 'OTHER'
-                    ? 'Explanation'
-                    : 'Additional note (optional)'),
-              ),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: SupervisorTheme.accentSoft,
-                  borderRadius: BorderRadius.circular(12),
+              for (final e in _reasons.entries)
+                SToggleChip(
+                  label: e.value.$1,
+                  icon: e.value.$2,
+                  selected: _reason == e.key,
+                  onTap: () => setState(() => _reason = e.key),
                 ),
-                child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.notifications_active_outlined,
-                          size: 19, color: SupervisorTheme.accentDeep),
-                      SizedBox(width: 9),
-                      Expanded(
-                          child: Text(
-                        'The assigned team and affected customers will be notified. This route cannot be started today unless the notice is revoked.',
-                        style: TextStyle(fontSize: 12.5, height: 1.35),
-                      )),
-                    ]),
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _reason == null ||
-                        (_reason == 'OTHER' && _note.text.trim().isEmpty)
-                    ? null
-                    : () => Navigator.pop(context,
-                        _NoCollectionDecision(_reason!, _note.text.trim())),
-                icon: const Icon(Icons.campaign_outlined),
-                label: const Text('Confirm and notify'),
-                style: FilledButton.styleFrom(
-                    backgroundColor: SupervisorTheme.danger,
-                    minimumSize: const Size.fromHeight(48)),
-              ),
             ],
           ),
-        ),
-      );
-}
-
-class _InlineMessage extends StatelessWidget {
-  const _InlineMessage({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
-  final IconData icon;
-  final String title;
-  final String message;
-  final Future<void> Function()? action;
-  @override
-  Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-            color: SupervisorTheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-                color: SupervisorTheme.hairline.withValues(alpha: .5))),
-        child: Row(children: [
-          Icon(icon, color: SupervisorTheme.mutedText),
-          const SizedBox(width: 11),
-          Expanded(
-              child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 2),
-              Text(message,
-                  style: const TextStyle(
-                      fontSize: 12.5, color: SupervisorTheme.mutedText)),
-            ],
-          )),
-          if (action != null)
-            IconButton(
-              tooltip: 'Retry',
-              onPressed: () => action!(),
-              icon: const Icon(Icons.refresh_rounded),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _note,
+            onChanged: (_) => setState(() {}),
+            maxLength: 500,
+            maxLines: 3,
+            style: SupervisorTheme.inputTextStyle,
+            decoration: SupervisorTheme.inputDecoration(
+              _reason == 'OTHER' ? 'Explanation (required)' : 'Additional note (optional)',
             ),
-        ]),
-      );
+          ),
+          const SizedBox(height: 4),
+          const SBanner(
+            tone: SupervisorTone.running,
+            icon: Icons.notifications_active_outlined,
+            message:
+                'The assigned team and affected customers will be notified. This route cannot be started today unless the notice is revoked.',
+          ),
+        ],
+      ),
+    );
+  }
 }

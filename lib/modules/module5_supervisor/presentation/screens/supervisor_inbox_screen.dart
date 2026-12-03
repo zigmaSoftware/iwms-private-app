@@ -328,7 +328,8 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
                 if (state.attentionError != null) ...[
                   const SizedBox(height: 12),
                   SBanner(
-                    message: state.attentionError!,
+                    message: friendlyError(state.attentionError!,
+                        fallback: 'Pull down to try again.'),
                     tone: SupervisorTone.waiting,
                     title: 'Some decisions could not be loaded',
                     actionLabel: 'Retry',
