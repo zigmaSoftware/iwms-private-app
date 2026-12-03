@@ -717,7 +717,7 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
               Text(
                 "Can't collect right now?",
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: CaptainTheme.mutedText,
                 ),
@@ -726,36 +726,75 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: CaptainTheme.strongText,
-                        side: BorderSide(color: CaptainTheme.hairline),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      onPressed: _submitting
-                          ? null
-                          : () => widget.onSecondaryAction!('collect_later'),
-                      child: const Text('Collect later'),
+                    child: _exceptionTile(
+                      icon: Icons.schedule_rounded,
+                      label: 'Collect later',
+                      color: CaptainTheme.gold,
+                      background: CaptainTheme.goldSoft,
+                      onTap: () => widget.onSecondaryAction!('collect_later'),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: CaptainTheme.strongText,
-                        side: BorderSide(color: CaptainTheme.hairline),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      onPressed: _submitting
-                          ? null
-                          : () => widget.onSecondaryAction!('not_available'),
-                      child: const Text('Not available'),
+                    child: _exceptionTile(
+                      icon: Icons.block_rounded,
+                      label: 'Not available',
+                      color: CaptainTheme.danger,
+                      background: CaptainTheme.dangerSoft,
+                      onTap: () => widget.onSecondaryAction!('not_available'),
                     ),
                   ),
                 ],
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Big state-coloured tile for the two exception outcomes — the same
+  /// amber (later) and red (not available) the stop rows use.
+  Widget _exceptionTile({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required Color background,
+    required VoidCallback onTap,
+  }) {
+    return Opacity(
+      opacity: _submitting ? 0.5 : 1,
+      child: Material(
+        color: background,
+        shape: RoundedRectangleBorder(
+          borderRadius: CaptainTheme.controlRadius,
+          side: BorderSide(color: color.withValues(alpha: 0.35)),
+        ),
+        child: InkWell(
+          borderRadius: CaptainTheme.controlRadius,
+          onTap: _submitting ? null : onTap,
+          child: SizedBox(
+            height: 56,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 22, color: color),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

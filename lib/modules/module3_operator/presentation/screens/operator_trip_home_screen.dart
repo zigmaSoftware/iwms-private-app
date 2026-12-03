@@ -9,7 +9,9 @@ import 'package:iwms_private_app/data/repositories/operator_trip_repository.dart
 import 'package:iwms_private_app/modules/module3_operator/logic/operator_trip_bloc.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/screens/operator_trip_history_screen.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/theme/operator_theme.dart';
-import 'package:iwms_private_app/modules/module3_operator/presentation/widgets/bin_detail_sheet.dart';
+// Same sheet the driver home opens on a row tap, so scan and tap follow one
+// set of rules (weight optional, photo proof for Not available).
+import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/bin_detail_sheet.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/widgets/operator_cp_card.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/widgets/operator_trip_header_card.dart';
 

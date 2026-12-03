@@ -66,33 +66,77 @@ class _TripLifecycleControlState extends State<TripLifecycleControl> {
       return _VehicleBreakdownBanner(vehicleNo: trip.vehicle!.vehicleNo);
     }
 
+    // Captain 2: three clear states.
+    //  • not started        → big green "Start trip" (truck icon)
+    //  • running, all done  → big green "End trip"
+    //  • running, stops left→ quiet red "End trip early" text button, so the
+    //    destructive path is available but never the loudest thing on screen.
+    final allResolved =
+        trip.progress.total > 0 && trip.progress.resolved == trip.progress.total;
+
+    if (isRunning && !allResolved) {
+      return SizedBox(
+        width: double.infinity,
+        height: CaptainTheme.minTap,
+        child: TextButton.icon(
+          onPressed: _busy ? null : _confirmEnd,
+          style: TextButton.styleFrom(
+            foregroundColor: CaptainTheme.danger,
+            shape: RoundedRectangleBorder(
+              borderRadius: CaptainTheme.controlRadius,
+            ),
+          ),
+          icon: _busy
+              ? SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: CaptainTheme.danger,
+                  ),
+                )
+              : const Icon(Icons.stop_circle_outlined, size: 22),
+          label: const Text(
+            'End trip early',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+          ),
+        ),
+      );
+    }
+
     return SizedBox(
       width: double.infinity,
+      height: 56,
       child: ElevatedButton.icon(
         onPressed: _busy ? null : (isRunning ? _confirmEnd : _start),
         style: ElevatedButton.styleFrom(
-          backgroundColor:
-              isRunning ? CaptainTheme.danger : CaptainTheme.success,
+          backgroundColor: CaptainTheme.success,
           foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 13),
+          disabledBackgroundColor: CaptainTheme.success.withValues(alpha: 0.6),
+          disabledForegroundColor: Colors.white,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: CaptainTheme.controlRadius,
           ),
           elevation: 0,
         ),
         icon: _busy
             ? const SizedBox(
-                width: 18,
-                height: 18,
+                width: 20,
+                height: 20,
                 child: CircularProgressIndicator(
-                  strokeWidth: 2.2,
+                  strokeWidth: 2.4,
                   color: Colors.white,
                 ),
               )
-            : Icon(isRunning ? Icons.stop_rounded : Icons.play_arrow_rounded),
+            : Icon(
+                isRunning
+                    ? Icons.flag_rounded
+                    : Icons.local_shipping_rounded,
+                size: 24,
+              ),
         label: Text(
-          isRunning ? 'End Trip' : 'Start Trip',
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+          isRunning ? 'End trip' : 'Start trip',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
         ),
       ),
     );

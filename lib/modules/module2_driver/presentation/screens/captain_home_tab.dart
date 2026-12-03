@@ -2,19 +2,16 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
-import 'package:intl/intl.dart';
 
 import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
 import 'package:iwms_private_app/data/repositories/operator_trip_repository.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/captain_theme.dart';
-import 'package:iwms_private_app/modules/module2_driver/presentation/screens/operator_trip_history_screen.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/state/trip_sequence.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/household_action_sheet.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/bin_detail_sheet.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/captain_glass.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/captain_nav_bar.dart';
-import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/collection_progress_meter.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/trip_completion_nudge.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/trip_lifecycle_control.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/waste_breakdown_window.dart';
@@ -22,12 +19,13 @@ import 'package:iwms_private_app/shared/widgets/crew_avatar_stack.dart';
 
 /// Captain Home — the "today-first" dashboard of the merged driver app.
 ///
-/// Everything the driver needs at a glance, ranked by how often they reach
-/// for it on the road:
-///   1. hero trip card (route, vehicle, progress ring, status)
-///   2. quick actions (Navigate / Scan / History)
-///   3. stop-by-stop timeline — tap a pending stop to open weight entry
-///   4. crew card — the operator(s) riding this vehicle today
+/// Captain 2 layout, top to bottom:
+///   1. trip switcher (only with several trips today)
+///   2. trip status card — plate, status, area, progress ring, crew,
+///      lock explainer, Start / End control
+///   3. next-stop card — Navigate + Collect
+///   4. filter tabs (To do / Done / Later / All, + Bins / Houses on a mixed
+///      trip) and the stop rows — tap a row to collect
 class CaptainHomeTab extends StatefulWidget {
   const CaptainHomeTab({
     super.key,
@@ -45,8 +43,7 @@ class CaptainHomeTab extends StatefulWidget {
 
   /// The driver's OPEN trips today — closed (Completed / Re-Trip-closed)
   /// assignments are filtered out upstream by `DriverHomePage._tripsForMode`.
-  /// When more than one (e.g. a bin trip AND a household trip) the header
-  /// becomes a horizontally-swipeable carousel.
+  /// When more than one, a trip switcher appears above the status card.
   final List<OperatorTripToday> trips;
 
   /// How many of today's trips for the current mode are already closed. Only
@@ -73,50 +70,39 @@ class CaptainHomeTab extends StatefulWidget {
   State<CaptainHomeTab> createState() => _CaptainHomeTabState();
 }
 
+/// Which stops the list shows. Counts come from the server's progress totals,
+/// so they stay right even when only the first page of stops is loaded.
+enum _StopFilter { todo, done, later, all }
+
+/// On a trip that holds both bins and households: which kind to list.
+enum _KindFilter { all, bins, houses }
+
 class _CaptainHomeTabState extends State<CaptainHomeTab> {
   int _selected = 0;
   // The selected trip's stable identity, so a background refresh (the driver's
   // location poll rebuilds this tab periodically) that returns the trips in a
-  // different order doesn't silently swap which trip "index 1" points at —
-  // that was surfacing as the carousel appearing to snap back to a previous
-  // card even though the user hadn't touched it.
+  // different order doesn't silently swap which trip "index 1" points at.
   String? _selectedTripId;
 
-  // A horizontal SingleChildScrollView is used instead of PageView. PageView
-  // requires an artificial fixed height, which was the reason the trip card
-  // looked too tall on the real DriverHomePage. This carousel takes the exact
-  // natural height of its cards and is snapped manually after a swipe.
-  final ScrollController _carouselController = ScrollController();
-  double _carouselItemExtent = 0;
-  bool _carouselSnapping = false;
+  _StopFilter _filter = _StopFilter.todo;
+  _KindFilter _kind = _KindFilter.all;
 
   // ── Paginated stops ──────────────────────────────────────────────────────
-  // The stops timeline is nested inside THIS page's own ListView rather than
-  // owning a scrollable of its own, so "the driver scrolled near the bottom"
-  // has to be detected here and forwarded down — hence the keys, rather than
-  // each timeline listening to a scroll controller of its own.
+  // The stops lists are nested inside THIS page's own ListView rather than
+  // owning a scrollable of their own, so "the driver scrolled near the
+  // bottom" has to be detected here and forwarded down — hence the keys.
   final GlobalKey<_StopsTimelineState> _binTimelineKey = GlobalKey();
   final GlobalKey<_HouseholdTimelineState> _householdTimelineKey = GlobalKey();
 
   /// True only for a genuine scroll delta (a drag, or its momentum) — NOT a
-  /// `ScrollUpdateNotification` this class fires on its own accord.
-  ///
-  /// This used to be a plain `ScrollController.addListener`, which Flutter
-  /// also invokes whenever the list's CONTENT grows and `maxScrollExtent`
-  /// gets recalculated — with no scrolling involved at all. On a short page
-  /// (20 tiles fit close to one screen), that meant the very first
-  /// `loadMore()` satisfied "near the bottom" at initial layout, appended 20
-  /// more items, immediately re-satisfied "near the bottom" again from THAT
-  /// growth, and cascaded through every remaining page before the driver
-  /// ever touched the screen — the opposite of paginated loading.
-  /// `ScrollUpdateNotification` specifically means "the position actually
-  /// moved"; a pure content-resize relayout fires `ScrollMetricsNotification`
-  /// instead, which this ignores by only matching on the more specific type.
+  /// relayout because the list's content grew. A plain controller listener
+  /// also fires on content growth, which cascaded through every page before
+  /// the driver touched the screen; `ScrollUpdateNotification` specifically
+  /// means "the position actually moved".
   bool _onPageScroll(ScrollUpdateNotification notification) {
     final metrics = notification.metrics;
     // Trigger a bit before the true bottom (300px) so the next page is
-    // usually already loaded by the time the driver actually reaches it,
-    // rather than them seeing the loading spinner land first.
+    // usually already loaded by the time the driver reaches it.
     if (metrics.pixels >= metrics.maxScrollExtent - 300) {
       _binTimelineKey.currentState?.loadMore();
       _householdTimelineKey.currentState?.loadMore();
@@ -126,26 +112,19 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
 
   // ── Trip-completion nudge ────────────────────────────────────────────────
   // Whether each trip (by assignment id) was fully resolved the last time we
-  // looked — lets us fire the nudge exactly on the pending>0 -> pending==0
-  // transition, not on every rebuild (which would re-show it after every
-  // pull-to-refresh once a trip is done).
+  // looked — fires the nudge exactly on the pending>0 -> pending==0
+  // transition, not on every rebuild.
   final Map<String, bool> _wasFullyResolved = {};
-  // Dismissed ("Not now") trips don't nag again on subsequent refreshes of
-  // the SAME resolution — but a fresh transition (e.g. a Re-Trip continuation
-  // that later finishes too) is a new id, so it isn't suppressed by this.
+  // Dismissed ("Not now") trips don't nag again for the SAME resolution.
   final Set<String> _nudgeDismissed = {};
-  // The one trip currently eligible for the nudge, or null. Only one at a
-  // time — a driver holding two trips that both finish back-to-back sees them
-  // one after another, not stacked.
+  // The one trip currently eligible for the nudge, or null.
   String? _activeNudgeTripId;
 
   @override
   void initState() {
     super.initState();
-    // Also check on first build: a trip that was ALREADY fully resolved when
-    // this tab first mounts (e.g. the driver force-closed the app mid-trip
-    // and reopened it) still genuinely needs ending — don't wait for a NEW
-    // resolution to remind them.
+    // A trip that was ALREADY fully resolved when this tab first mounts still
+    // genuinely needs ending — don't wait for a NEW resolution to remind them.
     _checkForNewlyResolvedTrip(widget.trips);
   }
 
@@ -161,47 +140,23 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
         ? -1
         : widget.trips
             .indexWhere((t) => t.assignmentUniqueId == _selectedTripId);
-
-    final targetIndex =
+    _selected =
         newIndex != -1 ? newIndex : _selected.clamp(0, widget.trips.length - 1);
-
-    if (targetIndex != _selected) {
-      _selected = targetIndex;
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted ||
-            !_carouselController.hasClients ||
-            _carouselItemExtent <= 0) {
-          return;
-        }
-
-        final target = (_selected * _carouselItemExtent)
-            .clamp(0.0, _carouselController.position.maxScrollExtent)
-            .toDouble();
-        _carouselController.jumpTo(target);
-      });
-    }
     _selectedTripId = widget.trips[_selected].assignmentUniqueId;
   }
 
-  @override
-  void dispose() {
-    _carouselController.dispose();
-    super.dispose();
+  void _selectTrip(int index) {
+    if (index == _selected) return;
+    setState(() {
+      _selected = index;
+      _selectedTripId = widget.trips[index].assignmentUniqueId;
+    });
   }
 
   /// Updates the "was this fully resolved last time we looked" tracker for
-  /// every trip currently on screen, and arms [_activeNudgeTripId] on the
+  /// every trip on screen, and arms [_activeNudgeTripId] on the
   /// pending>0 -> pending==0 transition.
-  ///
-  /// A trip's `isFullyResolved` state can also go from true -> false again —
-  /// a supervisor could re-open a stop, or a Re-Trip continuation replaces
-  /// this id entirely — so this always updates the tracker, not just on the
-  /// transition itself, keeping it accurate for the NEXT comparison.
   void _checkForNewlyResolvedTrip(List<OperatorTripToday> trips) {
-    // The active nudge's trip disappeared from view (ended, or the app moved
-    // on to a continuation) — retire it so a different trip's resolution can
-    // still surface its own nudge.
     if (_activeNudgeTripId != null &&
         !trips.any((t) => t.assignmentUniqueId == _activeNudgeTripId)) {
       _activeNudgeTripId = null;
@@ -231,15 +186,8 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
 
   Widget _buildBody(BuildContext context) {
     // Only the FIRST load (no data yet) blocks on the full-page spinner/error
-    // view. `widget.loading`/`widget.error` also flip on every refresh AFTER
-    // this — including the one `onChanged` fires right after a bin scan or
-    // household collect — and swapping the whole body out each time tore
-    // down the stops ListView and rebuilt it from scratch, resetting scroll
-    // to the top. The driver then had to scroll back down to find where they
-    // left off after every single collection. `DriverHomePage` also never
-    // clears `trips` on a failed background refresh (see
-    // `_loadAssignmentsForDriver`'s catch block), so `trips.isEmpty` is a
-    // reliable "this really is the first load" signal, not just "loading".
+    // view. Later refreshes (e.g. right after a collection) keep the list
+    // mounted so the driver doesn't lose their scroll position.
     if (widget.loading && widget.trips.isEmpty) {
       return Center(
         child: CircularProgressIndicator(color: CaptainTheme.accent),
@@ -256,9 +204,6 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
       );
     }
     if (widget.trips.isEmpty) {
-      // Closed trips are filtered out before they reach here, so an empty list
-      // means one of two very different things — don't tell a driver who just
-      // finished every trip that nothing was ever assigned to them.
       if (widget.serviceNotices.isNotEmpty) {
         final notice = widget.serviceNotices.first;
         return _MessageView(
@@ -287,19 +232,26 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
     final trips = widget.trips;
     final selected = _selected.clamp(0, trips.length - 1);
     final t = trips[selected];
-    final multi = trips.length > 1;
-    // First build: seed the identity tracker used by didUpdateWidget above.
     _selectedTripId ??= t.assignmentUniqueId;
 
     final blockers = tripBlockers(trips);
     final blocker = blockers[t.assignmentUniqueId];
     final locked = blocker != null;
-    // Stops are greyed out and untappable until the driver presses Start —
-    // same treatment as a cross-trip lock, just without the lock banner
-    // (that's specifically "finish your other trip first" copy, which
-    // doesn't apply here).
+    // Stops are greyed out and untappable until the driver presses Start.
     final notStarted = !locked && !t.isFinished && !t.isStarted;
     final stopsInert = locked || notStarted;
+
+    // The next stop only exists once the trip is running and workable.
+    final next = (!stopsInert && !t.isClosed) ? _findNextStop(t) : null;
+    final nextId = next?.id;
+
+    final kind = t.isMixed ? _kind : _KindFilter.all;
+    final showBins = t.hasBins && kind != _KindFilter.houses;
+    final showHouses = t.hasHouseholds && kind != _KindFilter.bins;
+    final showSectionTitles = t.isMixed && kind == _KindFilter.all;
+
+    final p = t.progress;
+    final todo = p.total - p.resolved;
 
     final bottomSafeArea = MediaQuery.viewPaddingOf(context).bottom;
 
@@ -310,32 +262,40 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
         onRefresh: widget.onRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          // DriverHomePage already owns the header and overlays the bottom
-          // navigation/FAB. A 16 px page grid matches its map/profile sections.
           padding: EdgeInsets.fromLTRB(
             16,
-            12,
+            8,
             16,
             kCaptainHomeBottomClearance + bottomSafeArea,
           ),
           children: [
-            if (multi)
-              _buildTripCarousel(
+            if (trips.length > 1) ...[
+              _TripSwitcher(
                 trips: trips,
                 selected: selected,
                 blockers: blockers,
-              )
-            else
-              _TripHeroCard(
-                trip: t,
-                onOpenMap: () => widget.onOpenMap(t),
+                onSelect: _selectTrip,
               ),
-            const SizedBox(height: 12),
-            // Shown once, right when this trip's stops all become resolved —
-            // see _checkForNewlyResolvedTrip. Sits above the Start/End control
-            // so it's the first thing the driver sees, but tapping "End Trip"
-            // here runs the exact same confirmAndEndTrip flow as that control.
+              const SizedBox(height: 12),
+            ],
+            _TripStatusCard(
+              trip: t,
+              blocker: blocker,
+              onOpenMap: () => widget.onOpenMap(t),
+              // isClosed (status == Completed), not isFinished: a fully
+              // resolved but not-yet-ended trip must keep its End control.
+              control: (!locked && !t.isClosed)
+                  ? TripLifecycleControl(
+                      trip: t,
+                      locked: locked,
+                      onChanged: widget.onRefresh,
+                    )
+                  : null,
+            ),
+            // Shown once, right when this trip's stops all become resolved.
+            // "End Trip" here runs the same confirmAndEndTrip flow.
             if (!locked && t.assignmentUniqueId == _activeNudgeTripId) ...[
+              const SizedBox(height: 12),
               TripCompletionNudge(
                 trip: t,
                 onChanged: widget.onRefresh,
@@ -345,78 +305,82 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
                 }),
               ),
             ],
-            // isClosed (status == Completed), not isFinished/progress.completed
-            // — a fully-resolved-but-not-yet-ended trip must keep this control
-            // available even after the nudge above is dismissed, or ending it
-            // becomes impossible. See TripLifecycleControl's own build() note.
-            if (!locked && !t.isClosed) ...[
-              TripLifecycleControl(
+            if (next != null) ...[
+              const SizedBox(height: 12),
+              _NextStopCard(
+                next: next,
                 trip: t,
-                locked: locked,
+                onNavigate: () => widget.onOpenMap(t),
                 onChanged: widget.onRefresh,
               ),
-              const SizedBox(height: 12),
             ],
-            _QuickActionsRow(
-              onOpenMap: () => widget.onOpenMap(t),
-              // Scanning a locked trip's bin is rejected by the backend
-              // (TRIP_LOCKED); scanning before Start is rejected with
-              // TRIP_NOT_STARTED — the friendlier client-side lead-in to that
-              // is `showStartRequiredSheet`, shown instead of dimming the icon
-              // away entirely.
-              onScan: locked
-                  ? null
-                  : (!t.isFinished && !t.isStarted
-                      ? () => showStartRequiredSheet(context)
-                      : widget.onScan),
-              scanDimmed: !locked && !t.isFinished && !t.isStarted,
-              onHistory: widget.onOpenTrips ??
-                  () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const OperatorTripHistoryScreen(),
-                        ),
-                      ),
+            const SizedBox(height: 20),
+            _Segmented<_StopFilter>(
+              selected: _filter,
+              onChanged: (f) => setState(() => _filter = f),
+              items: [
+                _SegmentItem(_StopFilter.todo, 'To do', count: todo < 0 ? 0 : todo),
+                _SegmentItem(_StopFilter.done, 'Done', count: p.collected),
+                _SegmentItem(_StopFilter.later, 'Later', count: p.postponed),
+                _SegmentItem(_StopFilter.all, 'All', count: p.total),
+              ],
             ),
-            const SizedBox(height: 16),
-            if (locked) ...[
-              _LockedTripBanner(blocker: blocker),
-              const SizedBox(height: 16),
-            ],
-            // A trip can hold bins, households and bulk generators together:
-            // show a section for each kind it has, each with its own count.
-            if (t.hasBins) ...[
-              CollectionProgressMeter(collectionPoints: t.collectionPoints),
-              const SizedBox(height: 16),
-              _SectionTitle(
-                title: 'Collection points',
-                trailing: _doneLabel(
-                  t.progress.bins?.resolved ?? t.progress.resolved,
-                  t.progress.binTotalOr(t.progress.total),
-                ),
+            if (t.isMixed) ...[
+              const SizedBox(height: 8),
+              _Segmented<_KindFilter>(
+                selected: kind,
+                compact: true,
+                onChanged: (k) => setState(() => _kind = k),
+                items: [
+                  const _SegmentItem(_KindFilter.all, 'All'),
+                  _SegmentItem(_KindFilter.bins, 'Bins',
+                      count: p.binTotalOr(0)),
+                  _SegmentItem(_KindFilter.houses,
+                      p.bulkTotal > 0 ? 'Houses & bulk' : 'Houses',
+                      count: p.householdTotalOr(0)),
+                ],
               ),
-              const SizedBox(height: 10),
+            ],
+            const SizedBox(height: 14),
+            if (showBins) ...[
+              if (showSectionTitles) ...[
+                _SectionTitle(
+                  title: 'Collection points',
+                  trailing: _doneLabel(
+                    p.bins?.resolved ?? p.resolved,
+                    p.binTotalOr(p.total),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               _StopsTimeline(
                 key: _binTimelineKey,
                 trip: t,
+                filter: _filter,
+                nextId: nextId,
                 onChanged: widget.onRefresh,
                 locked: stopsInert,
               ),
             ],
-            if (t.hasBins && t.hasHouseholds) const SizedBox(height: 20),
-            if (t.hasHouseholds) ...[
-              _SectionTitle(
-                title: t.progress.bulkTotal > 0
-                    ? 'Households and bulk generators'
-                    : 'Households',
-                trailing: _doneLabel(
-                  t.progress.households?.resolved ?? t.progress.resolved,
-                  t.progress.householdTotalOr(t.progress.total),
+            if (showBins && showHouses) const SizedBox(height: 16),
+            if (showHouses) ...[
+              if (showSectionTitles) ...[
+                _SectionTitle(
+                  title: p.bulkTotal > 0
+                      ? 'Households and bulk generators'
+                      : 'Households',
+                  trailing: _doneLabel(
+                    p.households?.resolved ?? p.resolved,
+                    p.householdTotalOr(p.total),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
+                const SizedBox(height: 8),
+              ],
               _HouseholdTimeline(
                 key: _householdTimelineKey,
                 trip: t,
+                filter: _filter,
+                nextId: nextId,
                 onChanged: widget.onRefresh,
                 locked: stopsInert,
               ),
@@ -428,173 +392,6 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
   }
 
   String _doneLabel(int resolved, int total) => '$resolved/$total done';
-
-  /// Content-sized horizontal carousel.
-  ///
-  /// Unlike PageView, this widget does not need a hard-coded height. Its height
-  /// is exactly the natural height of [_TripHeroCard], so there is no empty
-  /// lower area on Android, iOS, tablets or accessibility text sizes.
-  Widget _buildTripCarousel({
-    required List<OperatorTripToday> trips,
-    required int selected,
-    required Map<String, TripBlocker> blockers,
-  }) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final availableWidth = constraints.maxWidth;
-        final cardFraction = availableWidth < 340 ? 0.965 : 0.945;
-        final cardWidth = availableWidth * cardFraction;
-        const gap = 8.0;
-
-        _carouselItemExtent = cardWidth + gap;
-
-        // The carousel is the first child of a vertical ListView. Scroll far
-        // enough down and that ListView unmounts it (a plain child is not kept
-        // alive), which disposes the horizontal ScrollPosition. Scrolling back
-        // up builds a *new* position at the controller's initialScrollOffset —
-        // 0.0 — so the strip snapped to trip 1 even though `_selected` still
-        // pointed at trip 2. `didUpdateWidget` could not repair it: it only
-        // jumps when the resolved index CHANGES, and here nothing changed.
-        // Re-assert the offset that `_selected` implies once this layout is in.
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => _restoreCarouselOffset(selected),
-        );
-
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            NotificationListener<ScrollEndNotification>(
-              onNotification: (notification) {
-                _snapCarousel(trips.length);
-                return false;
-              },
-              child: SingleChildScrollView(
-                controller: _carouselController,
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                clipBehavior: Clip.none,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var index = 0; index < trips.length; index++) ...[
-                      SizedBox(
-                        width: cardWidth,
-                        child: _TripHeroCard(
-                          trip: trips[index],
-                          onOpenMap: () => widget.onOpenMap(trips[index]),
-                          blocker: blockers[trips[index].assignmentUniqueId],
-                          // Position within the whole day's carousel, so the
-                          // card can label itself "Trip 2 of 3".
-                          index: index,
-                          total: trips.length,
-                        ),
-                      ),
-                      if (index != trips.length - 1) const SizedBox(width: gap),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 5),
-            _CarouselDots(count: trips.length, index: selected),
-          ],
-        );
-      },
-    );
-  }
-
-  /// Re-align the strip with [selected] after the scroll position has been
-  /// rebuilt from scratch (see the call site). Deliberately inert while the
-  /// driver is mid-gesture or a snap animation is running, so this never
-  /// fights an interaction — it only repairs a position that was reset
-  /// underneath us.
-  void _restoreCarouselOffset(int selected) {
-    if (!mounted ||
-        _carouselSnapping ||
-        !_carouselController.hasClients ||
-        _carouselItemExtent <= 0) {
-      return;
-    }
-    final position = _carouselController.position;
-    if (position.isScrollingNotifier.value) return;
-
-    final target = (selected * _carouselItemExtent)
-        .clamp(0.0, position.maxScrollExtent)
-        .toDouble();
-    if ((_carouselController.offset - target).abs() < 0.5) return;
-
-    _carouselController.jumpTo(target);
-  }
-
-  Future<void> _snapCarousel(int itemCount) async {
-    if (_carouselSnapping ||
-        itemCount <= 1 ||
-        !_carouselController.hasClients ||
-        _carouselItemExtent <= 0) {
-      return;
-    }
-
-    final maxIndex = itemCount - 1;
-    final targetIndex = (_carouselController.offset / _carouselItemExtent)
-        .round()
-        .clamp(0, maxIndex)
-        .toInt();
-    final targetOffset = (targetIndex * _carouselItemExtent)
-        .clamp(0.0, _carouselController.position.maxScrollExtent)
-        .toDouble();
-
-    if (_selected != targetIndex && mounted) {
-      setState(() => _selected = targetIndex);
-      if (targetIndex < widget.trips.length) {
-        _selectedTripId = widget.trips[targetIndex].assignmentUniqueId;
-      }
-    }
-
-    if ((_carouselController.offset - targetOffset).abs() < 0.5) return;
-
-    _carouselSnapping = true;
-    try {
-      await _carouselController.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    } finally {
-      _carouselSnapping = false;
-    }
-  }
-}
-
-/// Small page-dots indicator for the header carousel.
-class _CarouselDots extends StatelessWidget {
-  const _CarouselDots({required this.count, required this.index});
-
-  final int count;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (var i = 0; i < count; i++)
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            margin: const EdgeInsets.symmetric(horizontal: 2.5),
-            width: i == index ? 15 : 5,
-            height: 5,
-            decoration: BoxDecoration(
-              color: i == index
-                  ? CaptainTheme.accent
-                  : CaptainTheme.mutedText.withValues(alpha: 0.32),
-              borderRadius: BorderRadius.circular(3),
-            ),
-          ),
-      ],
-    );
-  }
 }
 
 // Crew avatar widgets moved to lib/shared/widgets/crew_avatar_stack.dart
@@ -815,107 +612,6 @@ class _CrewMemberTile extends StatelessWidget {
   }
 }
 
-/// Collection-type badge. Only the two meaningful header badges remain as
-/// containers; vehicle, waste and time are plain icon/text metadata.
-class _CollectionTypePill extends StatelessWidget {
-  const _CollectionTypePill({
-    required this.collectionType,
-    required this.compact,
-    this.mixedLabel,
-  });
-
-  final String? collectionType;
-  final bool compact;
-
-  /// Set when the trip holds more than one kind of stop ("Bin + Household");
-  /// overrides the single-type label.
-  final String? mixedLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final mixed = mixedLabel;
-    final style = mixed != null && mixed.isNotEmpty
-        ? _CollectionBadgeStyle(
-            label: mixed,
-            compactLabel: mixed,
-            background: const Color(0xFFEDE9FE),
-            foreground: const Color(0xFF5B21B6),
-          )
-        : _styleFor(collectionType);
-    if (style.label == null) return const SizedBox.shrink();
-
-    final label = compact ? style.compactLabel : style.label;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: style.background,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        label!,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        softWrap: false,
-        style: TextStyle(
-          fontSize: compact ? 9.5 : 10,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.15,
-          color: style.foreground,
-          height: 1.05,
-        ),
-      ),
-    );
-  }
-
-  _CollectionBadgeStyle _styleFor(String? type) {
-    switch (type) {
-      case 'bin_collection':
-        return const _CollectionBadgeStyle(
-          label: 'Bin Collection',
-          compactLabel: 'Bin',
-          background: Color(0xFFDBEAFE),
-          foreground: Color(0xFF1E40AF),
-        );
-      case 'household_collection':
-        return const _CollectionBadgeStyle(
-          label: 'Household Collection',
-          compactLabel: 'Household',
-          background: Color(0xFFDCFCE7),
-          foreground: Color(0xFF166534),
-        );
-      case 'bulk_waste_collection':
-        return const _CollectionBadgeStyle(
-          label: 'Bulk Waste Collection',
-          compactLabel: 'Bulk Waste',
-          background: Color(0xFFFEF3C7),
-          foreground: Color(0xFF92400E),
-        );
-      default:
-        return const _CollectionBadgeStyle(
-          label: null,
-          compactLabel: null,
-          background: Colors.transparent,
-          foreground: Colors.transparent,
-        );
-    }
-  }
-}
-
-class _CollectionBadgeStyle {
-  const _CollectionBadgeStyle({
-    required this.label,
-    required this.compactLabel,
-    required this.background,
-    required this.foreground,
-  });
-
-  final String? label;
-  final String? compactLabel;
-  final Color background;
-  final Color foreground;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Sequential-trip lock
 // ─────────────────────────────────────────────────────────────────────────────
@@ -952,34 +648,40 @@ class _LockedContent extends StatelessWidget {
 }
 
 /// Sits at the bottom of a paginated stops list while more pages remain.
-/// Purely visual — [_StopsTimelineState]/[_HouseholdTimelineState]'s
-/// `loadMore()` is triggered by the OUTER page scroll listener, not by this
-/// widget becoming visible; it just reflects whether that's in flight.
+/// Scrolling near the bottom loads the next page automatically; the button
+/// covers a filtered list that is too short to scroll.
 class _LoadMoreIndicator extends StatelessWidget {
-  const _LoadMoreIndicator({required this.loading});
+  const _LoadMoreIndicator({required this.loading, required this.onTap});
 
   final bool loading;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Center(
         child: loading
             ? SizedBox(
-                width: 20,
-                height: 20,
+                width: 22,
+                height: 22,
                 child: CircularProgressIndicator(
-                  strokeWidth: 2.2,
+                  strokeWidth: 2.4,
                   color: CaptainTheme.accent,
                 ),
               )
-            : Text(
-                'Scroll for more',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: CaptainTheme.mutedText,
+            : SizedBox(
+                height: CaptainTheme.minTap,
+                child: TextButton.icon(
+                  onPressed: onTap,
+                  style: TextButton.styleFrom(
+                    foregroundColor: CaptainTheme.accent,
+                  ),
+                  icon: const Icon(Icons.expand_more_rounded, size: 22),
+                  label: const Text(
+                    'Load more stops',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
       ),
@@ -987,47 +689,8 @@ class _LoadMoreIndicator extends StatelessWidget {
   }
 }
 
-/// The padlock badge floated over a locked trip card.
-class _LockChip extends StatelessWidget {
-  const _LockChip({required this.blocker});
-
-  final TripBlocker blocker;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: CaptainTheme.strongText.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.lock_outline_rounded,
-            size: 15,
-            color: CaptainTheme.surface,
-          ),
-          const SizedBox(width: 7),
-          Text(
-            'Locked',
-            style: TextStyle(
-              color: CaptainTheme.surface,
-              fontWeight: FontWeight.w800,
-              fontSize: 12,
-              letterSpacing: 0.2,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Full-width explainer under the quick actions when the SELECTED trip is
-/// locked. The chip on the card says *that* it's locked; this says *why* and
-/// what to do about it.
+/// Lock explainer inside the status card when the SELECTED trip is
+/// blocked: says *why* and what to do about it.
 class _LockedTripBanner extends StatelessWidget {
   const _LockedTripBanner({required this.blocker});
 
@@ -1059,7 +722,7 @@ class _LockedTripBanner extends StatelessWidget {
                   style: TextStyle(
                     color: CaptainTheme.strongText,
                     fontWeight: FontWeight.w800,
-                    fontSize: 13.5,
+                    fontSize: 15,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -1068,7 +731,7 @@ class _LockedTripBanner extends StatelessWidget {
                   style: TextStyle(
                     color: CaptainTheme.mutedText,
                     fontWeight: FontWeight.w600,
-                    fontSize: 12.5,
+                    fontSize: 14,
                     height: 1.35,
                   ),
                 ),
@@ -1079,7 +742,7 @@ class _LockedTripBanner extends StatelessWidget {
                     style: TextStyle(
                       color: CaptainTheme.gold,
                       fontWeight: FontWeight.w800,
-                      fontSize: 12,
+                      fontSize: 13,
                     ),
                   ),
                 ],
@@ -1093,384 +756,343 @@ class _LockedTripBanner extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Hero trip card
+// Trip switcher (several trips today)
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _TripHeroCard extends StatelessWidget {
-  const _TripHeroCard({
-    required this.trip,
-    required this.onOpenMap,
-    this.blocker,
-    this.index,
-    this.total,
+/// "Trip 1 · 06:30  ✓   Trip 2 · 10:00  🔒" — replaces the old swipe
+/// carousel. A tap picks the trip; locked trips can still be looked at.
+class _TripSwitcher extends StatelessWidget {
+  const _TripSwitcher({
+    required this.trips,
+    required this.selected,
+    required this.blockers,
+    required this.onSelect,
   });
 
-  final OperatorTripToday trip;
-  final VoidCallback onOpenMap;
-
-  /// Non-null when an earlier same-type trip has to be finished first. The card
-  /// then renders desaturated behind a lock chip and stops opening the map —
-  /// there is nothing on it the driver can act on yet.
-  final TripBlocker? blocker;
-
-  /// Position in the day's carousel, for the "Trip 2 of 3" counter. Omitted
-  /// when the card is shown on its own.
-  final int? index;
-  final int? total;
-
-  bool get _locked => blocker != null;
-
-  Color get _statusColor {
-    switch (trip.status.toLowerCase()) {
-      case 'completed':
-        return CaptainTheme.success;
-      case 'in progress':
-        return CaptainTheme.gold;
-      case 'cancelled':
-        return CaptainTheme.danger;
-      default:
-        return CaptainTheme.info;
-    }
-  }
-
-  Color get _typeTint {
-    switch (trip.collectionType) {
-      case 'household_collection':
-        return CaptainTheme.success;
-      case 'bulk_waste_collection':
-        return CaptainTheme.gold;
-      case 'bin_collection':
-      default:
-        return CaptainTheme.accent;
-    }
-  }
-
-  String _formatTime(String? raw) {
-    if (raw == null || raw.isEmpty) return '—';
-    final parts = raw.split(':');
-    if (parts.length < 2) return raw;
-    final hh = int.tryParse(parts[0]);
-    final mm = int.tryParse(parts[1]);
-    if (hh == null || mm == null) return raw;
-    return DateFormat.jm().format(DateTime(2000, 1, 1, hh, mm));
-  }
+  final List<OperatorTripToday> trips;
+  final int selected;
+  final Map<String, TripBlocker> blockers;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final card = _buildCard(context);
-    if (!_locked) return card;
-
-    // Locked: drain the colour so the live card next to it is unmistakably the
-    // one to work on, and swallow taps (IgnorePointer) so the map/crew actions
-    // inside can't be reached. Opacity is applied on top of the greyscale so the
-    // card still reads as "yours, later" rather than "disabled forever".
-    return Semantics(
-      label: 'Locked trip. ${blocker!.message}',
-      child: Stack(
-        children: [
-          IgnorePointer(
-            child: Opacity(
-              opacity: 0.55,
-              child: ColorFiltered(
-                colorFilter: const ColorFilter.matrix(_greyscaleMatrix),
-                child: card,
+    return SizedBox(
+      height: CaptainTheme.minTap,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: trips.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final trip = trips[i];
+          final isSelected = i == selected;
+          final locked = blockers.containsKey(trip.assignmentUniqueId);
+          final done = isFullyResolved(trip);
+          final time = trip.scheduledTimeLabel;
+          final fg = isSelected ? Colors.white : CaptainTheme.strongText;
+          return Material(
+            color: isSelected ? CaptainTheme.accent : CaptainTheme.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: CaptainTheme.controlRadius,
+              side: BorderSide(
+                color:
+                    isSelected ? CaptainTheme.accent : CaptainTheme.hairline,
               ),
             ),
-          ),
-          Positioned.fill(
-            child: Center(child: _LockChip(blocker: blocker!)),
-          ),
-        ],
+            child: InkWell(
+              borderRadius: CaptainTheme.controlRadius,
+              onTap: () => onSelect(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (locked || done) ...[
+                      Icon(
+                        locked
+                            ? Icons.lock_outline_rounded
+                            : Icons.check_circle_rounded,
+                        size: 18,
+                        color: isSelected
+                            ? Colors.white
+                            : (locked
+                                ? CaptainTheme.mutedText
+                                : CaptainTheme.success),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      time.isEmpty ? 'Trip ${i + 1}' : 'Trip ${i + 1} · $time',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: fg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
-    );
-  }
-
-  Widget _buildCard(BuildContext context) {
-    final progress = trip.progress;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final narrow = constraints.maxWidth < 315;
-        final veryNarrow = constraints.maxWidth < 280;
-        final ringSize = veryNarrow ? 52.0 : 56.0;
-
-        return CaptainGlassCard(
-          onTap: onOpenMap,
-          tint: _typeTint,
-          padding: EdgeInsets.fromLTRB(
-            veryNarrow ? 10 : 13,
-            15,
-            veryNarrow ? 10 : 12,
-            20,
-          ),
-          borderRadius: const BorderRadius.all(Radius.circular(19)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header row: compact type + quieter status + secondary date.
-              Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (trip.crew != null &&
-                            (trip.crew!.driver != null ||
-                                trip.crew!.operator != null)) ...[
-                          CrewAvatarStack(
-                            crew: trip.crew!,
-                            onTap: () => _showCrewDialog(context, trip.crew!),
-                            borderColor: CaptainTheme.surface,
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        Flexible(
-                          flex: 3,
-                          child: _CollectionTypePill(
-                            collectionType: trip.collectionType,
-                            mixedLabel: trip.assignmentTypeLabel.contains('+')
-                                ? trip.assignmentTypeLabel
-                                : null,
-                            compact: narrow,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          flex: 2,
-                          child: _TripStatusPill(
-                            status: trip.status,
-                            color: _statusColor,
-                            compact: veryNarrow,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    // With several trips in a day the date alone doesn't say
-                    // which card you're on; the counter does.
-                    (index != null && total != null && total! > 1)
-                        ? 'Trip ${index! + 1} of $total'
-                        : DateFormat(narrow ? 'd MMM' : 'EEE, d MMM')
-                            .format(trip.tripDate),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.fade,
-                    style: TextStyle(
-                      fontSize: narrow ? 9.5 : 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: CaptainTheme.mutedText,
-                      height: 1.0,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              // One compact content row. The left side may naturally gain a
-              // metadata line on narrow devices; because the card is
-              // content-sized, its height grows only when it genuinely needs to.
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: 'Zone: ',
-                                style: TextStyle(
-                                  fontSize: veryNarrow ? 12.5 : 13.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: CaptainTheme.mutedText,
-                                  height: 1.05,
-                                ),
-                              ),
-                              TextSpan(
-                                text: trip.effectiveZoneName,
-                                style: TextStyle(
-                                  fontSize: veryNarrow ? 15 : 16.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: CaptainTheme.strongText,
-                                  height: 1.05,
-                                ),
-                              ),
-                            ],
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 10),
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: 'Ward: ',
-                                style: TextStyle(
-                                  fontSize: veryNarrow ? 12.5 : 13.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: CaptainTheme.mutedText,
-                                  height: 1.05,
-                                ),
-                              ),
-                              TextSpan(
-                                text: trip.areaName,
-                                style: TextStyle(
-                                  fontSize: veryNarrow ? 15 : 16.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: CaptainTheme.strongText,
-                                  height: 1.05,
-                                ),
-                              ),
-                            ],
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 14),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 7,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (trip.vehicle != null)
-                              _CompactInfoItem(
-                                icon: Icons.local_shipping_rounded,
-                                text: trip.vehicle!.vehicleNo,
-                                maxTextWidth: veryNarrow ? 76 : 108,
-                              ),
-                            _CompactInfoItem(
-                              icon: Icons.schedule_rounded,
-                              text: _formatTime(trip.scheduledTime),
-                              maxTextWidth: 72,
-                            ),
-                            if (trip.wasteType.name.isNotEmpty)
-                              _CompactInfoItem(
-                                icon: Icons.recycling_rounded,
-                                // Bin-collection trips show which waste
-                                // stream the round is for at a glance — wet
-                                // vs dry — via a dedicated asset icon rather
-                                // than the generic recycling glyph.
-                                // Household/bulk trips keep the generic icon
-                                // (icon stays as the fallback).
-                                iconAsset:
-                                    trip.collectionType == 'bin_collection'
-                                        ? (trip.wasteType.isWet
-                                            ? 'assets/icons/bin.png'
-                                            : trip.wasteType.isDry
-                                                ? 'assets/icons/household.png'
-                                                : null)
-                                        : null,
-                                text: trip.wasteType.name,
-                                maxTextWidth: veryNarrow ? 92 : 128,
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _CompactTripProgress(
-                    fraction: progress.resolvedFraction,
-                    completed: progress.completed,
-                    label: '${progress.resolved}/${progress.total}',
-                    size: ringSize,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }
 
-class _TripStatusPill extends StatelessWidget {
-  const _TripStatusPill({
-    required this.status,
-    required this.color,
-    required this.compact,
+// ─────────────────────────────────────────────────────────────────────────────
+// Trip status card
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The one card that says which trip this is and where it stands: number
+/// plate, status, area, time / waste / type chips, an 84px progress ring,
+/// the crew, the lock explainer when blocked, and the Start / End control.
+class _TripStatusCard extends StatelessWidget {
+  const _TripStatusCard({
+    required this.trip,
+    required this.onOpenMap,
+    this.blocker,
+    this.control,
   });
 
-  final String status;
-  final Color color;
-  final bool compact;
+  final OperatorTripToday trip;
+  final VoidCallback onOpenMap;
+  final TripBlocker? blocker;
+  final Widget? control;
+
+  (String, Color) get _status {
+    if (blocker != null) return ('Locked', CaptainTheme.mutedText);
+    if (trip.hasPendingRetrip) {
+      return ('Waiting for supervisor', CaptainTheme.gold);
+    }
+    if (!trip.isStarted) return ('Not started', CaptainTheme.mutedText);
+    if (isFullyResolved(trip)) return ('All stops done', CaptainTheme.success);
+    return ('In progress', CaptainTheme.next);
+  }
+
+  IconData get _typeIcon {
+    if (trip.isMixed) return Icons.alt_route_rounded;
+    switch (trip.collectionType) {
+      case 'household_collection':
+        return Icons.home_outlined;
+      case 'bulk_waste_collection':
+        return Icons.storefront_outlined;
+      default:
+        return Icons.delete_outline_rounded;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = trip.progress;
+    final (statusLabel, statusColor) = _status;
+    final zone = trip.effectiveZoneName.trim();
+    final ward = trip.areaName.trim();
+    final place = [
+      if (zone.isNotEmpty && zone != '—') zone,
+      if (ward.isNotEmpty && ward != '—') 'Ward $ward',
+    ].join(' · ');
+    final time = trip.scheduledTimeLabel;
+    final crew = trip.crew;
+    final hasCrew =
+        crew != null && (crew.driver != null || crew.operator != null);
+    final crewNames = hasCrew
+        ? [
+            if (crew.driver?.name != null) crew.driver!.name!,
+            ...crew.operators
+                .map((m) => m.name)
+                .whereType<String>(),
+          ].where((n) => n.trim().isNotEmpty).join(', ')
+        : '';
+
+    return CaptainGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (trip.vehicle != null &&
+                            trip.vehicle!.vehicleNo.isNotEmpty)
+                          _PlateChip(number: trip.vehicle!.vehicleNo),
+                        _StatusLabel(label: statusLabel, color: statusColor),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      place.isEmpty ? 'Today\'s trip' : place,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.strongText,
+                        height: 1.25,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (time.isNotEmpty)
+                          _InfoChip(icon: Icons.schedule_rounded, label: time),
+                        if (trip.wasteType.name.isNotEmpty)
+                          _InfoChip(
+                            icon: Icons.recycling_rounded,
+                            label: trip.wasteType.name,
+                          ),
+                        if (trip.assignmentTypeLabel.isNotEmpty)
+                          _InfoChip(
+                            icon: _typeIcon,
+                            label: trip.assignmentTypeLabel,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              CaptainProgressRing(
+                fraction: p.resolvedFraction,
+                label: '${p.resolved}',
+                sublabel: 'of ${p.total}',
+                size: 84,
+                completed: p.completed,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Divider(height: 1, thickness: 1, color: CaptainTheme.hairline),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              if (hasCrew) ...[
+                CrewAvatarStack(
+                  crew: crew,
+                  size: 28,
+                  overlap: 14,
+                  borderColor: CaptainTheme.surface,
+                  onTap: () => _showCrewDialog(context, crew),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => _showCrewDialog(context, crew),
+                    child: SizedBox(
+                      height: CaptainTheme.minTap,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          crewNames.isEmpty ? 'Crew' : crewNames,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: CaptainTheme.mutedText,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ] else
+                const Spacer(),
+              SizedBox(
+                height: CaptainTheme.minTap,
+                child: TextButton.icon(
+                  onPressed: onOpenMap,
+                  style: TextButton.styleFrom(
+                    foregroundColor: CaptainTheme.accent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: CaptainTheme.controlRadius,
+                    ),
+                  ),
+                  icon: const Icon(Icons.map_outlined, size: 20),
+                  label: const Text(
+                    'Map',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (blocker != null) ...[
+            const SizedBox(height: 8),
+            _LockedTripBanner(blocker: blocker!),
+          ],
+          if (control != null) ...[
+            const SizedBox(height: 8),
+            control!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Yellow number plate, so the crew can match the card to the truck.
+class _PlateChip extends StatelessWidget {
+  const _PlateChip({required this.number});
+
+  final String number;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 6 : 7,
-        vertical: 2.5,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.09),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color.withValues(alpha: 0.34)),
+        color: CaptainTheme.plate,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFF0F172A), width: 1.2),
       ),
       child: Text(
-        status.toUpperCase(),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        softWrap: false,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: compact ? 8.3 : 8.8,
+        number.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 14,
           fontWeight: FontWeight.w800,
-          letterSpacing: 0.3,
-          color: color,
-          height: 1.05,
+          letterSpacing: 0.6,
+          color: Color(0xFF0F172A),
         ),
       ),
     );
   }
 }
 
-/// Plain icon and text. No individual chip background, border or padding.
-/// [iconAsset], when given, renders that asset image instead of [icon] —
-/// used for the wet/dry waste-stream indicator on bin-collection trips.
-class _CompactInfoItem extends StatelessWidget {
-  const _CompactInfoItem({
-    required this.icon,
-    required this.text,
-    required this.maxTextWidth,
-    this.iconAsset,
-  });
+class _StatusLabel extends StatelessWidget {
+  const _StatusLabel({required this.label, required this.color});
 
-  final IconData icon;
-  final String? iconAsset;
-  final String text;
-  final double maxTextWidth;
+  final String label;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        iconAsset != null
-            ? Image.asset(iconAsset!, width: 13, height: 13)
-            : Icon(icon, size: 13, color: CaptainTheme.accent),
-        const SizedBox(width: 4),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxTextWidth),
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            softWrap: false,
-            style: TextStyle(
-              fontSize: 10.8,
-              fontWeight: FontWeight.w700,
-              color: CaptainTheme.strongText,
-              height: 1.05,
-            ),
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: color,
           ),
         ),
       ],
@@ -1478,74 +1100,31 @@ class _CompactInfoItem extends StatelessWidget {
   }
 }
 
-/// Fully controlled progress ring with no hidden padding or minimum height.
-class _CompactTripProgress extends StatelessWidget {
-  const _CompactTripProgress({
-    required this.fraction,
-    required this.completed,
-    required this.label,
-    required this.size,
-  });
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({required this.icon, required this.label});
 
-  final double fraction;
-  final bool completed;
+  final IconData icon;
   final String label;
-  final double size;
 
   @override
   Widget build(BuildContext context) {
-    final color = completed ? CaptainTheme.success : CaptainTheme.accent;
-    final safeFraction = fraction.clamp(0.0, 1.0).toDouble();
-
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: CaptainTheme.surfaceMuted,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox.expand(
-            child: CircularProgressIndicator(
-              value: safeFraction,
-              strokeWidth: 5,
-              strokeCap: StrokeCap.round,
-              backgroundColor: CaptainTheme.hairline.withValues(alpha: 0.65),
-              valueColor: AlwaysStoppedAnimation<Color>(color),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: size - 16,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: CaptainTheme.strongText,
-                        height: 1.0,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  completed ? 'DONE' : 'STOPS',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 7.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.35,
-                    color: CaptainTheme.mutedText,
-                    height: 1.0,
-                  ),
-                ),
-              ],
+          Icon(icon, size: 15, color: CaptainTheme.mutedText),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: CaptainTheme.strongText,
             ),
           ),
         ],
@@ -1555,120 +1134,554 @@ class _CompactTripProgress extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Quick actions
+// Next stop
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _QuickActionsRow extends StatelessWidget {
-  const _QuickActionsRow({
-    required this.onOpenMap,
-    required this.onScan,
-    required this.onHistory,
-    this.scanDimmed = false,
+/// Either a bin stop or a household stop — whichever comes next.
+class _NextStop {
+  const _NextStop.bin(OperatorTripCollectionPoint this.bin) : household = null;
+  const _NextStop.household(OperatorTripHouseholdStop this.household)
+      : bin = null;
+
+  final OperatorTripCollectionPoint? bin;
+  final OperatorTripHouseholdStop? household;
+
+  String get id => bin?.uniqueId ?? household!.uniqueId;
+}
+
+/// The next stop on [trip], from the stops already loaded: a customer who
+/// said "I'm home now" first, then the first pending bin in route order,
+/// then the first pending household.
+_NextStop? _findNextStop(OperatorTripToday trip) {
+  final houses = _sortHouseholds(trip.householdCollections);
+  for (final h in houses) {
+    if (h.customerWaiting) return _NextStop.household(h);
+  }
+  final bins = [...trip.collectionPoints]
+    ..sort((a, b) => a.sequence.compareTo(b.sequence));
+  for (final b in bins) {
+    if (_binTone(b) == _StopTone.pending) return _NextStop.bin(b);
+  }
+  for (final h in houses) {
+    if (_householdTone(h) == _StopTone.pending) return _NextStop.household(h);
+  }
+  return null;
+}
+
+/// Big "where to go now" card: Navigate opens the map, Collect runs exactly
+/// what tapping that stop's row does.
+class _NextStopCard extends StatelessWidget {
+  const _NextStopCard({
+    required this.next,
+    required this.trip,
+    required this.onNavigate,
+    required this.onChanged,
   });
 
-  final VoidCallback onOpenMap;
-
-  /// Null when the selected trip is locked — the scanner is dimmed rather than
-  /// removed, so the row keeps its shape and the driver sees the action exists.
-  final VoidCallback? onScan;
-  final VoidCallback onHistory;
-
-  /// True when the trip hasn't been started yet — the scan icon stays
-  /// tappable (it opens `showStartRequiredSheet` via [onScan]) but reads as
-  /// dimmed/inactive, same visual treatment as a locked trip.
-  final bool scanDimmed;
+  final _NextStop next;
+  final OperatorTripToday trip;
+  final VoidCallback onNavigate;
+  final Future<void> Function() onChanged;
 
   @override
   Widget build(BuildContext context) {
-    Widget action({
-      required String iconAsset,
-      required String label,
-      required VoidCallback? onTap,
-      bool dimmed = false,
-    }) {
-      final disabled = onTap == null;
-      return Expanded(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: const BorderRadius.all(Radius.circular(16)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Opacity(
-              opacity: disabled || dimmed ? 0.4 : 1,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Image.asset(
-                    iconAsset,
-                    width: 76,
-                    height: 76,
-                    fit: BoxFit.contain,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: CaptainTheme.strongText,
+    final bin = next.bin;
+    final house = next.household;
+    final sequence = bin?.sequence ?? house!.sequence;
+    final title = bin?.collectionPoint.name ?? house!.customerName;
+    final subtitle = bin != null
+        ? bin.bin.binName
+        : (house!.address?.trim().isNotEmpty ?? false)
+            ? house.address!
+            : 'Household ${house.sequence}';
+    final kindIcon = bin != null
+        ? Icons.delete_outline_rounded
+        : (house!.isBulk ? Icons.storefront_outlined : Icons.home_outlined);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: CaptainTheme.surface,
+        borderRadius: CaptainTheme.cardRadius,
+        border: Border.all(color: CaptainTheme.next, width: 1.5),
+        boxShadow: CaptainTheme.softShadow,
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.near_me_rounded, size: 16, color: CaptainTheme.next),
+              const SizedBox(width: 6),
+              Text(
+                'NEXT STOP',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.8,
+                  color: CaptainTheme.next,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _SeqBadge(sequence: sequence, tone: _StopTone.next),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.strongText,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Icon(kindIcon, size: 15, color: CaptainTheme.mutedText),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: CaptainTheme.mutedText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (house != null &&
+              (house.isBulk || house.isWithoutQr || house.customerWaiting)) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (house.isBulk)
+                  _StopKindBadge(label: 'Bulk', color: CaptainTheme.gold),
+                if (house.isWithoutQr)
+                  _StopKindBadge(label: 'No QR', color: CaptainTheme.mutedText),
+                if (house.customerWaiting) _CustomerHomeBadge(stop: house),
+              ],
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: CaptainTheme.minTap,
+                  child: OutlinedButton.icon(
+                    onPressed: onNavigate,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: CaptainTheme.strongText,
+                      side: BorderSide(color: CaptainTheme.hairline, width: 1.2),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: CaptainTheme.controlRadius,
+                      ),
+                    ),
+                    icon: Icon(Icons.navigation_rounded,
+                        size: 20, color: CaptainTheme.next),
+                    label: const Text(
+                      'Navigate',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: CaptainTheme.minTap,
+                  child: FilledButton.icon(
+                    onPressed: () => bin != null
+                        ? _collectBinStop(context, bin, onChanged)
+                        : _collectHouseholdStop(
+                            context,
+                            house!,
+                            trip.assignmentUniqueId,
+                            onChanged,
+                          ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: CaptainTheme.success,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: CaptainTheme.controlRadius,
+                      ),
+                    ),
+                    icon: const Icon(Icons.scale_rounded, size: 20),
+                    label: const Text(
+                      'Collect',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-      );
-    }
-
-    return Row(
-      children: [
-        action(
-          iconAsset: 'assets/icons/navigate.png',
-          label: 'Navigate',
-          onTap: onOpenMap,
-        ),
-        const SizedBox(width: 10),
-        action(
-          iconAsset: 'assets/icons/scan.png',
-          label: 'Scan',
-          onTap: onScan,
-          dimmed: scanDimmed,
-        ),
-        const SizedBox(width: 10),
-        action(
-          iconAsset: 'assets/icons/history.png',
-          label: 'History',
-          onTap: onHistory,
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Stops timeline
+// Segmented filter tabs
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _SegmentItem<T> {
+  const _SegmentItem(this.value, this.label, {this.count});
+
+  final T value;
+  final String label;
+  final int? count;
+}
+
+/// Equal-width segmented control. The main one (To do / Done / Later / All)
+/// shows the count above the label; the compact one (All / Bins / Houses) is
+/// a single line.
+class _Segmented<T> extends StatelessWidget {
+  const _Segmented({
+    required this.items,
+    required this.selected,
+    required this.onChanged,
+    this.compact = false,
+  });
+
+  final List<_SegmentItem<T>> items;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: CaptainTheme.surfaceMuted,
+        borderRadius: CaptainTheme.controlRadius,
+      ),
+      child: Row(
+        children: [
+          for (final item in items)
+            Expanded(child: _segment(item, item.value == selected)),
+        ],
+      ),
+    );
+  }
+
+  Widget _segment(_SegmentItem<T> item, bool isSelected) {
+    final fg = isSelected ? CaptainTheme.strongText : CaptainTheme.mutedText;
+    final count = item.count;
+    return Semantics(
+      selected: isSelected,
+      button: true,
+      child: Material(
+        color: isSelected ? CaptainTheme.surface : Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(9)),
+          side: isSelected
+              ? BorderSide(color: CaptainTheme.hairline)
+              : BorderSide.none,
+        ),
+        child: InkWell(
+          borderRadius: const BorderRadius.all(Radius.circular(9)),
+          onTap: () => onChanged(item.value),
+          child: SizedBox(
+            height: compact ? 40 : 52,
+            child: Center(
+              child: compact
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          count == null ? item.label : '${item.label} · $count',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight:
+                                isSelected ? FontWeight.w700 : FontWeight.w600,
+                            color: fg,
+                          ),
+                        ),
+                      ),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (count != null)
+                          Text(
+                            '$count',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: fg,
+                              height: 1.1,
+                            ),
+                          ),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                isSelected ? FontWeight.w700 : FontWeight.w600,
+                            color: fg,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Stop state helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum _StopTone {
+  collected,
+  skipped, // Collect later
+  missed, // Not available
+  next,
+  pending,
+}
+
+_StopTone _binTone(OperatorTripCollectionPoint s) {
+  if (s.isCollected) return _StopTone.collected;
+  switch (s.status.toLowerCase()) {
+    case 'skipped':
+    case 'collect later':
+      return _StopTone.skipped;
+    case 'missed':
+    case 'not available':
+      return _StopTone.missed;
+    default:
+      return _StopTone.pending;
+  }
+}
+
+_StopTone _householdTone(OperatorTripHouseholdStop s) {
+  if (s.isCollected) return _StopTone.collected;
+  switch (s.status.toLowerCase()) {
+    case 'collect later':
+    case 'skipped':
+      return _StopTone.skipped;
+    case 'not available':
+    case 'missed':
+    case 'not collected':
+      return _StopTone.missed;
+    default:
+      return _StopTone.pending;
+  }
+}
+
+bool _inFilter(_StopFilter filter, _StopTone tone) {
+  switch (filter) {
+    case _StopFilter.todo:
+      return tone == _StopTone.pending || tone == _StopTone.next;
+    case _StopFilter.done:
+      return tone == _StopTone.collected;
+    case _StopFilter.later:
+      return tone == _StopTone.skipped;
+    case _StopFilter.all:
+      return true;
+  }
+}
+
+/// A customer who tapped "I'm home now" goes to the top (and so becomes the
+/// next stop); everything else keeps route sequence.
+List<OperatorTripHouseholdStop> _sortHouseholds(
+    Iterable<OperatorTripHouseholdStop> stops) {
+  return [...stops]..sort((a, b) {
+      final waiting =
+          (b.customerWaiting ? 1 : 0).compareTo(a.customerWaiting ? 1 : 0);
+      return waiting != 0 ? waiting : a.sequence.compareTo(b.sequence);
+    });
+}
+
+String _emptyFilterText(_StopFilter filter) {
+  switch (filter) {
+    case _StopFilter.todo:
+      return 'Nothing left to do here.';
+    case _StopFilter.done:
+      return 'No stops collected yet.';
+    case _StopFilter.later:
+      return 'No stops marked for later.';
+    case _StopFilter.all:
+      return 'No stops on this trip yet.';
+  }
+}
+
+String _timeOf(BuildContext context, DateTime? at) =>
+    at == null ? '' : TimeOfDay.fromDateTime(at.toLocal()).format(context);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Collect actions — shared by the rows and the Next stop card
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Validate this stop's bin against today's trip, open the weight-entry
+/// sheet, then refresh the dashboard when a collection is submitted.
+Future<void> _collectBinStop(
+  BuildContext context,
+  OperatorTripCollectionPoint stop,
+  Future<void> Function() onChanged,
+) async {
+  final repo = GetIt.instance<OperatorTripRepository>();
+
+  final dialogFuture = showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => Center(
+      child: CircularProgressIndicator(color: CaptainTheme.accent),
+    ),
+  );
+
+  BinScanValidateResult? validation;
+  String? errorText;
+  try {
+    validation = await repo.validateBinQr(stop.bin.scanValue);
+  } on OperatorTripException catch (e) {
+    errorText = friendlyTripError(e);
+  } catch (e) {
+    errorText = 'Could not load bin: $e';
+  }
+
+  if (context.mounted) {
+    Navigator.of(context, rootNavigator: true).pop();
+  }
+  await dialogFuture.catchError((_) {});
+
+  if (errorText != null) {
+    if (context.mounted) AppFlash.error(context, errorText);
+    return;
+  }
+  if (validation == null || !context.mounted) return;
+
+  final result = await showModalBottomSheet<BinScanSubmitResult?>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => BinDetailSheet(validation: validation!),
+  );
+  if (result != null) {
+    if (result.tripCompleted && context.mounted) {
+      AppFlash.success(
+          context, 'Trip completed — all stops collected. Great job!');
+    }
+    await onChanged();
+  }
+}
+
+/// Open the customer action drawer (Collect / Collect later / Not available)
+/// — the same sheet the QR scan shows — then ALWAYS refresh, because the
+/// backend is the source of truth for the row's new state.
+Future<void> _collectHouseholdStop(
+  BuildContext context,
+  OperatorTripHouseholdStop stop,
+  String assignmentId,
+  Future<void> Function() onChanged,
+) async {
+  await showHouseholdActionSheet(
+    context,
+    customerId: stop.customerUniqueId,
+    customerName: stop.customerName,
+    contactNo: stop.contactNo ?? '',
+    latitude: stop.latitude?.toString() ?? '',
+    longitude: stop.longitude?.toString() ?? '',
+    assignmentId: assignmentId,
+    currentStatus: stop.isCollected ? 'collected' : stop.status,
+  );
+  await onChanged();
+}
+
+void _showBinBreakdown(BuildContext context, OperatorTripCollectionPoint stop) {
+  showWasteBreakdownWindow(
+    context,
+    title: stop.collectionPoint.name,
+    subtitle: stop.bin.binName,
+    rows: [
+      WasteBreakdownRow(
+        wasteType: stop.bin.wasteType?.name ?? 'Waste',
+        weightKg: stop.collectedWeightKg ?? 0,
+      ),
+    ],
+  );
+}
+
+void _showHouseholdBreakdown(
+    BuildContext context, OperatorTripHouseholdStop stop) {
+  final rows = stop.wasteBreakdown
+      .map((e) => WasteBreakdownRow(wasteType: e.wasteType, weightKg: e.weightKg))
+      .toList();
+  // A legacy collection with no per-type split still has the combined total.
+  if (rows.isEmpty && stop.collectedWeightKg != null) {
+    rows.add(WasteBreakdownRow(
+      wasteType: 'Waste Collected',
+      weightKg: stop.collectedWeightKg!,
+    ));
+  }
+  showWasteBreakdownWindow(
+    context,
+    title: stop.customerName,
+    subtitle: stop.address ?? 'Household ${stop.sequence}',
+    rows: rows,
+    imageUrl: stop.collectionImageUrl,
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Stops lists (paginated)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Bin stops, paginated: `trip.collectionPoints` only ever holds the FIRST
-/// page (20 — see `STOPS_PAGE_SIZE` on the backend), so this widget owns
-/// fetching and accumulating the rest as the driver scrolls, via
-/// `loadMore()` — called by `_CaptainHomeTabState`'s scroll listener on the
-/// OUTER page ListView, since this timeline is nested inside that scrollable
-/// rather than owning its own.
+/// page (20 — see `STOPS_PAGE_SIZE` on the backend), so this widget fetches
+/// and accumulates the rest via `loadMore()` — called by the OUTER page's
+/// scroll listener, or by the "Load more" button when a filter leaves the
+/// list too short to scroll.
 class _StopsTimeline extends StatefulWidget {
   const _StopsTimeline({
     super.key,
     required this.trip,
+    required this.filter,
     required this.onChanged,
+    this.nextId,
     this.locked = false,
   });
 
   final OperatorTripToday trip;
+  final _StopFilter filter;
+  final String? nextId;
   final Future<void> Function() onChanged;
 
-  /// The stops still render when the trip is locked — the driver can see what
-  /// is coming — but greyed and inert, matching the trip card above.
+  /// Stops still render when the trip is locked or not started — the driver
+  /// can see what is coming — but greyed and inert.
   final bool locked;
 
   @override
@@ -1676,55 +1689,40 @@ class _StopsTimeline extends StatefulWidget {
 }
 
 class _StopsTimelineState extends State<_StopsTimeline> {
-  /// Stops fetched beyond the embedded first page. Kept separate from
-  /// `trip.collectionPoints` (rather than merged into one list up front) so a
-  /// refresh that re-embeds an UPDATED first page (e.g. the stop just
-  /// scanned) never has to be reconciled against this list — see
-  /// `didUpdateWidget`.
+  /// Stops fetched beyond the embedded first page. Kept separate so a
+  /// refresh that re-embeds an UPDATED first page never has to be reconciled
+  /// against this list.
   final List<OperatorTripCollectionPoint> _extra = [];
   bool _hasMore = false;
   bool _loadingMore = false;
 
+  int get _total => widget.trip.progress.binTotalOr(widget.trip.progress.total);
+
   @override
   void initState() {
     super.initState();
-    _hasMore = widget.trip.progress.binTotalOr(widget.trip.progress.total) >
-        widget.trip.collectionPoints.length;
+    _hasMore = _total > widget.trip.collectionPoints.length;
   }
 
   @override
   void didUpdateWidget(covariant _StopsTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trip.assignmentUniqueId != widget.trip.assignmentUniqueId) {
-      // A genuinely different trip (carousel swipe, or a Re-Trip continuation
-      // replacing this one) — start over.
       _extra.clear();
-      _hasMore = widget.trip.progress.binTotalOr(widget.trip.progress.total) >
-          widget.trip.collectionPoints.length;
+      _hasMore = _total > widget.trip.collectionPoints.length;
       return;
     }
-    // Same trip refreshed (e.g. after a scan): the embedded first page may
-    // have changed (the scanned stop's status), but `_extra` is untouched —
-    // it holds pages the embedded response never re-sends. Only recompute
-    // `_hasMore` if it would otherwise go stale (e.g. the very last stop on
-    // the last page just got collected, so nothing to load turns into
-    // "everything's already loaded" either way — recomputing here just keeps
-    // the loader from spinning forever on a trip that shrank).
     final loaded = widget.trip.collectionPoints.length + _extra.length;
-    if (loaded >= widget.trip.progress.binTotalOr(widget.trip.progress.total))
-      _hasMore = false;
+    if (loaded >= _total) _hasMore = false;
   }
 
-  /// Fetches the next page and appends it. Safe to call repeatedly — a
-  /// concurrent call while one is already in flight is a no-op, and calling
-  /// once everything is loaded is a no-op too.
+  /// Fetches the next page and appends it. Safe to call repeatedly.
   Future<void> loadMore() async {
     if (_loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
     try {
-      // Pages already embedded/loaded so far, +1 for the next one: the
-      // embedded response IS page 1, so `_extra` holding N items means pages
-      // 2..(N/20 + 1) are already in hand.
+      // The embedded response IS page 1, so `_extra` holding N items means
+      // pages 2..(N/20 + 1) are already in hand.
       final nextPage = (_extra.length ~/ 20) + 2;
       final page = await GetIt.instance<OperatorTripRepository>()
           .fetchCollectionPointsPage(widget.trip.assignmentUniqueId, nextPage);
@@ -1734,8 +1732,7 @@ class _StopsTimelineState extends State<_StopsTimeline> {
         _hasMore = page.hasNext;
       });
     } catch (_) {
-      // Best-effort: leave _hasMore as-is so the next scroll tick retries
-      // rather than surfacing a toast for a background prefetch.
+      // Best-effort: leave _hasMore as-is so the next scroll tick retries.
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -1743,360 +1740,73 @@ class _StopsTimelineState extends State<_StopsTimeline> {
 
   @override
   Widget build(BuildContext context) {
-    final timeline = _buildTimeline(context);
-    return widget.locked ? _LockedContent(child: timeline) : timeline;
+    final list = _buildList(context);
+    return widget.locked ? _LockedContent(child: list) : list;
   }
 
-  Widget _buildTimeline(BuildContext context) {
+  Widget _buildList(BuildContext context) {
     final stops = [...widget.trip.collectionPoints, ..._extra]
       ..sort((a, b) => a.sequence.compareTo(b.sequence));
-    if (stops.isEmpty) {
-      return CaptainGlassCard(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset(
-              'assets/images/no_assignments.png',
-              height: 150,
-              fit: BoxFit.contain,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'No collection points on this trip yet.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: CaptainTheme.mutedText),
-            ),
-          ],
-        ),
-      );
+    if (stops.isEmpty && !_hasMore) {
+      return const _EmptyList(text: 'No collection points on this trip yet.');
     }
 
-    // First pending stop is the "next up" highlight.
-    final nextIndex = stops.indexWhere((s) => !s.isCollected);
+    final visible = [
+      for (final s in stops)
+        if (_inFilter(widget.filter, _binTone(s))) s,
+    ];
 
     return Column(
       children: [
-        for (var i = 0; i < stops.length; i++)
-          _StopTile(
-            stop: stops[i],
-            isFirst: i == 0,
-            isLast: i == stops.length - 1 && !_hasMore,
-            isNext: i == nextIndex,
-            onChanged: widget.onChanged,
-          ),
-        if (_hasMore) _LoadMoreIndicator(loading: _loadingMore),
+        if (visible.isEmpty) _EmptyList(text: _emptyFilterText(widget.filter)),
+        for (final stop in visible) _binRow(context, stop),
+        if (_hasMore)
+          _LoadMoreIndicator(loading: _loadingMore, onTap: loadMore),
       ],
     );
   }
-}
 
-class _StopTile extends StatelessWidget {
-  const _StopTile({
-    required this.stop,
-    required this.isFirst,
-    required this.isLast,
-    required this.isNext,
-    required this.onChanged,
-  });
-
-  final OperatorTripCollectionPoint stop;
-  final bool isFirst;
-  final bool isLast;
-  final bool isNext;
-  final Future<void> Function() onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final statusTone = _statusTone;
-    final done = statusTone == _StopTone.collected;
-    final skipped = statusTone == _StopTone.skipped;
-    final missed = statusTone == _StopTone.missed;
-    final nodeColor = switch (statusTone) {
-      _StopTone.collected => CaptainTheme.success,
-      _StopTone.skipped => CaptainTheme.danger,
-      _StopTone.missed => CaptainTheme.danger,
-      _StopTone.next => CaptainTheme.gold,
-      _StopTone.pending => CaptainTheme.hairline,
-    };
-
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Timeline rail
-          SizedBox(
-            width: 34,
-            child: Column(
-              children: [
-                Expanded(
-                  child: Container(
-                    width: 2.4,
-                    color: isFirst
-                        ? Colors.transparent
-                        : CaptainTheme.hairline.withValues(alpha: 0.8),
-                  ),
-                ),
-                Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: done ? CaptainTheme.success : CaptainTheme.surface,
-                    border: Border.all(color: nodeColor, width: 2.4),
-                    boxShadow: isNext && !skipped && !missed
-                        ? [
-                            BoxShadow(
-                              color: CaptainTheme.gold.withValues(alpha: 0.45),
-                              blurRadius: 8,
-                              spreadRadius: 1,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: done
-                      ? Icon(Icons.check_rounded,
-                          size: 14, color: CaptainTheme.onAccent)
-                      : skipped
-                          ? Icon(Icons.schedule_rounded,
-                              size: 12, color: CaptainTheme.danger)
-                          : missed
-                              ? Icon(Icons.report_gmailerrorred_rounded,
-                                  size: 12, color: CaptainTheme.danger)
-                              : (isNext
-                                  ? Icon(Icons.arrow_downward_rounded,
-                                      size: 12, color: CaptainTheme.gold)
-                                  : null),
-                ),
-                Expanded(
-                  child: Container(
-                    width: 2.4,
-                    color: isLast
-                        ? Colors.transparent
-                        : CaptainTheme.hairline.withValues(alpha: 0.8),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: CaptainGlassCard(
-                onTap: done ? null : () => _openWeightEntry(context),
-                tint: done
-                    ? CaptainTheme.success
-                    : (skipped || missed)
-                        ? CaptainTheme.danger
-                        : (isNext ? CaptainTheme.gold : null),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                borderRadius: const BorderRadius.all(Radius.circular(16)),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            stop.collectionPoint.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: CaptainTheme.strongText,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            done
-                                ? 'Collected'
-                                    '${stop.collectedWeightKg != null ? ' • ${stop.collectedWeightKg!.toStringAsFixed(1)} kg' : ''}'
-                                    '${stop.collectedAt != null ? ' • ${TimeOfDay.fromDateTime(stop.collectedAt!.toLocal()).format(context)}' : ''}'
-                                : skipped
-                                    ? 'Collect later'
-                                    : missed
-                                        ? 'Not available'
-                                        : (isNext
-                                            ? 'Next stop — tap to enter weight'
-                                            : 'Stop ${stop.sequence} • ${stop.bin.binName}'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: done
-                                  ? CaptainTheme.success
-                                  : (skipped || missed)
-                                      ? CaptainTheme.danger
-                                      : (isNext
-                                          ? CaptainTheme.gold
-                                          : CaptainTheme.mutedText),
-                            ),
-                          ),
-                          if (!done &&
-                              stop.statusReason != null &&
-                              stop.statusReason!.trim().isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              stop.statusReason!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: skipped || missed
-                                    ? CaptainTheme.danger
-                                    : CaptainTheme.mutedText,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    // Eye button — opens the waste-type breakdown for this
-                    // collection. Only meaningful once collected; a bin has
-                    // exactly one waste type, so the "list" is a single row.
-                    if (done)
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(),
-                        padding: const EdgeInsets.all(4),
-                        onPressed: () => _showBreakdown(context),
-                        icon: Icon(
-                          Icons.visibility_outlined,
-                          size: 19,
-                          color: CaptainTheme.mutedText,
-                        ),
-                      ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      done
-                          ? Icons.verified_rounded
-                          : (skipped || missed)
-                              ? Icons.error_outline_rounded
-                              : Icons.chevron_right_rounded,
-                      color: done
-                          ? CaptainTheme.success
-                          : (skipped || missed)
-                              ? CaptainTheme.danger
-                              : CaptainTheme.mutedText,
-                      size: 20,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showBreakdown(BuildContext context) {
-    final wasteTypeName = stop.bin.wasteType?.name ?? 'Waste';
-    final weight = stop.collectedWeightKg ?? 0;
-    showWasteBreakdownWindow(
-      context,
+  Widget _binRow(BuildContext context, OperatorTripCollectionPoint stop) {
+    var tone = _binTone(stop);
+    if (tone == _StopTone.pending && stop.uniqueId == widget.nextId) {
+      tone = _StopTone.next;
+    }
+    final collected = tone == _StopTone.collected;
+    final at = _timeOf(context, stop.collectedAt);
+    return _StopRow(
+      sequence: stop.sequence,
+      tone: tone,
       title: stop.collectionPoint.name,
-      subtitle: stop.bin.binName,
-      rows: [WasteBreakdownRow(wasteType: wasteTypeName, weightKg: weight)],
+      subtitle: collected
+          ? (at.isEmpty ? 'Collected' : 'Collected · $at')
+          : stop.bin.binName,
+      kindIcon: Icons.delete_outline_rounded,
+      reason: collected ? null : stop.statusReason,
+      weightKg: collected ? stop.collectedWeightKg : null,
+      onTap: collected
+          ? () => _showBinBreakdown(context, stop)
+          : () => _collectBinStop(context, stop, widget.onChanged),
+      onBreakdown: collected ? () => _showBinBreakdown(context, stop) : null,
     );
-  }
-
-  /// Validate this stop's bin against today's trip, open the weight-entry
-  /// sheet, then refresh the dashboard when a collection is submitted.
-  Future<void> _openWeightEntry(BuildContext context) async {
-    final repo = GetIt.instance<OperatorTripRepository>();
-
-    final dialogFuture = showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => Center(
-        child: CircularProgressIndicator(color: CaptainTheme.accent),
-      ),
-    );
-
-    BinScanValidateResult? validation;
-    String? errorText;
-    try {
-      validation = await repo.validateBinQr(stop.bin.scanValue);
-    } on OperatorTripException catch (e) {
-      errorText = friendlyTripError(e);
-    } catch (e) {
-      errorText = 'Could not load bin: $e';
-    }
-
-    if (context.mounted) {
-      Navigator.of(context, rootNavigator: true).pop();
-    }
-    await dialogFuture.catchError((_) {});
-
-    if (errorText != null) {
-      if (context.mounted) AppFlash.error(context, errorText);
-      return;
-    }
-    if (validation == null || !context.mounted) return;
-
-    final result = await showModalBottomSheet<BinScanSubmitResult?>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => BinDetailSheet(validation: validation!),
-    );
-    if (result != null) {
-      if (result.tripCompleted && context.mounted) {
-        AppFlash.success(
-            context, 'Trip completed — all stops collected. Great job!');
-      }
-      await onChanged();
-    }
-  }
-
-  _StopTone get _statusTone {
-    if (stop.isCollected) return _StopTone.collected;
-    switch (stop.status.toLowerCase()) {
-      case 'skipped':
-        return _StopTone.skipped;
-      case 'missed':
-        return _StopTone.missed;
-      default:
-        return isNext ? _StopTone.next : _StopTone.pending;
-    }
   }
 }
 
-enum _StopTone {
-  collected,
-  skipped,
-  missed,
-  next,
-  pending,
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Household stops (household / bulk-waste trips) — same timeline look as the
-// bin collection points, but each tile is a customer and the collect method is
-// the household weight-capture screen instead of a bin scan.
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Household stops, paginated — see [_StopsTimeline]'s doc comment; this is
-/// the same idea applied to `trip.householdCollections`.
+/// Household stops, paginated — see [_StopsTimeline]; the same idea applied
+/// to `trip.householdCollections`.
 class _HouseholdTimeline extends StatefulWidget {
   const _HouseholdTimeline({
     super.key,
     required this.trip,
+    required this.filter,
     required this.onChanged,
+    this.nextId,
     this.locked = false,
   });
 
   final OperatorTripToday trip;
+  final _StopFilter filter;
+  final String? nextId;
   final Future<void> Function() onChanged;
-
-  /// See [_StopsTimeline.locked] — visible but inert while an earlier same-type
-  /// trip is still open.
   final bool locked;
 
   @override
@@ -2108,12 +1818,13 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
   bool _hasMore = false;
   bool _loadingMore = false;
 
+  int get _total =>
+      widget.trip.progress.householdTotalOr(widget.trip.progress.total);
+
   @override
   void initState() {
     super.initState();
-    _hasMore =
-        widget.trip.progress.householdTotalOr(widget.trip.progress.total) >
-            widget.trip.householdCollections.length;
+    _hasMore = _total > widget.trip.householdCollections.length;
   }
 
   @override
@@ -2121,15 +1832,11 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trip.assignmentUniqueId != widget.trip.assignmentUniqueId) {
       _extra.clear();
-      _hasMore =
-          widget.trip.progress.householdTotalOr(widget.trip.progress.total) >
-              widget.trip.householdCollections.length;
+      _hasMore = _total > widget.trip.householdCollections.length;
       return;
     }
     final loaded = widget.trip.householdCollections.length + _extra.length;
-    if (loaded >=
-        widget.trip.progress.householdTotalOr(widget.trip.progress.total))
-      _hasMore = false;
+    if (loaded >= _total) _hasMore = false;
   }
 
   /// See [_StopsTimelineState.loadMore] — identical shape, household side.
@@ -2149,7 +1856,7 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
         _hasMore = page.hasNext;
       });
     } catch (_) {
-      // Best-effort — see _StopsTimelineState.loadMore's comment.
+      // Best-effort — see _StopsTimelineState.loadMore.
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -2157,326 +1864,368 @@ class _HouseholdTimelineState extends State<_HouseholdTimeline> {
 
   @override
   Widget build(BuildContext context) {
-    final timeline = _buildTimeline(context);
-    return widget.locked ? _LockedContent(child: timeline) : timeline;
+    final list = _buildList(context);
+    return widget.locked ? _LockedContent(child: list) : list;
   }
 
-  Widget _buildTimeline(BuildContext context) {
-    // A customer who tapped "I'm home now" goes to the top (and so becomes
-    // the next stop); everything else keeps route sequence.
-    final stops = [...widget.trip.householdCollections, ..._extra]
-      ..sort((a, b) {
-        final waiting =
-            (b.customerWaiting ? 1 : 0).compareTo(a.customerWaiting ? 1 : 0);
-        return waiting != 0 ? waiting : a.sequence.compareTo(b.sequence);
-      });
-    if (stops.isEmpty) {
-      return CaptainGlassCard(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset(
-              'assets/images/no_assignments.png',
-              height: 150,
-              fit: BoxFit.contain,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'No households on this trip yet.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: CaptainTheme.mutedText),
-            ),
-          ],
-        ),
-      );
+  Widget _buildList(BuildContext context) {
+    final stops =
+        _sortHouseholds([...widget.trip.householdCollections, ..._extra]);
+    if (stops.isEmpty && !_hasMore) {
+      return const _EmptyList(text: 'No households on this trip yet.');
     }
 
-    final nextIndex = stops.indexWhere((s) => !s.isCollected);
+    // A customer waiting at home is work to do even though their stop is
+    // marked Collect later — keep them in the To do list too.
+    final visible = [
+      for (final s in stops)
+        if (_inFilter(widget.filter, _householdTone(s)) ||
+            (widget.filter == _StopFilter.todo && s.customerWaiting))
+          s,
+    ];
 
     return Column(
       children: [
-        for (var i = 0; i < stops.length; i++)
-          _HouseholdTile(
-            stop: stops[i],
-            assignmentId: widget.trip.assignmentUniqueId,
-            isFirst: i == 0,
-            isLast: i == stops.length - 1 && !_hasMore,
-            isNext: i == nextIndex,
-            onChanged: widget.onChanged,
-          ),
-        if (_hasMore) _LoadMoreIndicator(loading: _loadingMore),
+        if (visible.isEmpty) _EmptyList(text: _emptyFilterText(widget.filter)),
+        for (final stop in visible) _houseRow(context, stop),
+        if (_hasMore)
+          _LoadMoreIndicator(loading: _loadingMore, onTap: loadMore),
       ],
+    );
+  }
+
+  Widget _houseRow(BuildContext context, OperatorTripHouseholdStop stop) {
+    var tone = _householdTone(stop);
+    if (stop.uniqueId == widget.nextId && tone != _StopTone.collected) {
+      tone = _StopTone.next;
+    }
+    final collected = tone == _StopTone.collected;
+    final at = _timeOf(context, stop.collectedAt);
+    final address = stop.address?.trim() ?? '';
+    return _StopRow(
+      sequence: stop.sequence,
+      tone: tone,
+      title: stop.customerName,
+      subtitle: collected
+          ? (at.isEmpty ? 'Collected' : 'Collected · $at')
+          : (address.isNotEmpty ? address : 'Household ${stop.sequence}'),
+      kindIcon: stop.isBulk ? Icons.storefront_outlined : Icons.home_outlined,
+      reason: collected ? null : stop.statusReason,
+      weightKg: collected ? stop.collectedWeightKg : null,
+      tags: [
+        if (stop.isBulk)
+          _StopKindBadge(label: 'Bulk', color: CaptainTheme.gold),
+        if (stop.isWithoutQr)
+          _StopKindBadge(label: 'No QR', color: CaptainTheme.mutedText),
+      ],
+      extra: stop.customerWaiting ? _CustomerHomeBadge(stop: stop) : null,
+      // A collected household can still be reopened (e.g. to add another
+      // waste stream), so the row always opens the action sheet; the eye
+      // button shows what was collected.
+      onTap: () => _collectHouseholdStop(
+        context,
+        stop,
+        widget.trip.assignmentUniqueId,
+        widget.onChanged,
+      ),
+      onBreakdown:
+          collected ? () => _showHouseholdBreakdown(context, stop) : null,
     );
   }
 }
 
-class _HouseholdTile extends StatelessWidget {
-  const _HouseholdTile({
-    required this.stop,
-    required this.assignmentId,
-    required this.isFirst,
-    required this.isLast,
-    required this.isNext,
-    required this.onChanged,
+// ─────────────────────────────────────────────────────────────────────────────
+// Stop row
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// One stop: 40px sequence badge in the state colour, name, kind icon +
+/// subtitle, optional tags, and a trailing weight / state chip / chevron.
+class _StopRow extends StatelessWidget {
+  const _StopRow({
+    required this.sequence,
+    required this.tone,
+    required this.title,
+    required this.subtitle,
+    required this.kindIcon,
+    this.reason,
+    this.weightKg,
+    this.tags = const [],
+    this.extra,
+    this.onTap,
+    this.onBreakdown,
   });
 
-  final OperatorTripHouseholdStop stop;
-  final String assignmentId;
-  final bool isFirst;
-  final bool isLast;
-  final bool isNext;
-  final Future<void> Function() onChanged;
-
-  _StopTone get _tone {
-    if (stop.isCollected) return _StopTone.collected;
-    switch (stop.status.toLowerCase()) {
-      case 'collect later':
-      case 'skipped':
-        return _StopTone.skipped;
-      case 'not available':
-      case 'missed':
-      case 'not collected':
-        return _StopTone.missed;
-      default:
-        return isNext ? _StopTone.next : _StopTone.pending;
-    }
-  }
-
-  // Premium violet accent — households get a purple identity, distinct from the
-  // blue/gold bin collection points.
-  static const Color _accent = Color(0xFF8B5CF6);
+  final int sequence;
+  final _StopTone tone;
+  final String title;
+  final String subtitle;
+  final IconData kindIcon;
+  final String? reason;
+  final double? weightKg;
+  final List<Widget> tags;
+  final Widget? extra;
+  final VoidCallback? onTap;
+  final VoidCallback? onBreakdown;
 
   @override
   Widget build(BuildContext context) {
-    final tone = _tone;
-    final done = tone == _StopTone.collected;
-    final skipped = tone == _StopTone.skipped;
-    final missed = tone == _StopTone.missed;
-    final nodeColor = switch (tone) {
+    final isNext = tone == _StopTone.next;
+    final subtitleColor = switch (tone) {
       _StopTone.collected => CaptainTheme.success,
-      _StopTone.skipped => CaptainTheme.warning, // collect later → amber
-      _StopTone.missed => CaptainTheme.danger, // not available → red
-      _StopTone.next => _accent,
-      _StopTone.pending => _accent.withValues(alpha: 0.55),
-    };
-    // Status color drives the card tint, subtitle and trailing icon:
-    // green = collected, amber = collect later, red = not available, purple
-    // otherwise (next / pending).
-    final statusColor = switch (tone) {
-      _StopTone.collected => CaptainTheme.success,
-      _StopTone.skipped => CaptainTheme.warning,
+      _StopTone.skipped => CaptainTheme.gold,
       _StopTone.missed => CaptainTheme.danger,
-      _StopTone.next => _accent,
-      _StopTone.pending => _accent,
+      _StopTone.next => CaptainTheme.next,
+      _StopTone.pending => CaptainTheme.mutedText,
     };
+    final reasonText = reason?.trim() ?? '';
 
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Timeline rail (mirrors the bin stop tile).
-          SizedBox(
-            width: 34,
-            child: Column(
-              children: [
-                Expanded(
-                  child: Container(
-                    width: 2.4,
-                    color: isFirst
-                        ? Colors.transparent
-                        : CaptainTheme.hairline.withValues(alpha: 0.8),
-                  ),
-                ),
-                Container(
-                  width: 22,
-                  height: 22,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: done ? CaptainTheme.success : CaptainTheme.surface,
-                    border: Border.all(color: nodeColor, width: 2.4),
-                    boxShadow: isNext && !skipped && !missed
-                        ? [
-                            BoxShadow(
-                              color: _accent.withValues(alpha: 0.5),
-                              blurRadius: 9,
-                              spreadRadius: 1,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: done
-                      ? Icon(Icons.check_rounded,
-                          size: 14, color: CaptainTheme.onAccent)
-                      : Icon(Icons.home_rounded, size: 11, color: nodeColor),
-                ),
-                Expanded(
-                  child: Container(
-                    width: 2.4,
-                    color: isLast
-                        ? Colors.transparent
-                        : CaptainTheme.hairline.withValues(alpha: 0.8),
-                  ),
-                ),
-              ],
-            ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: CaptainTheme.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: CaptainTheme.cardRadius,
+          side: BorderSide(
+            color: isNext ? CaptainTheme.next : CaptainTheme.hairline,
+            width: isNext ? 1.5 : 1,
           ),
-          const SizedBox(width: 8),
-          Expanded(
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 68),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: CaptainGlassCard(
-                onTap: () => _openHouseholdCollection(context),
-                // green = collected · amber = collect later · red = not
-                // available · purple = pending/next.
-                tint: statusColor,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                borderRadius: const BorderRadius.all(Radius.circular(16)),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  stop.customerName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: CaptainTheme.strongText,
-                                  ),
+              padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+              child: Row(
+                children: [
+                  _SeqBadge(sequence: sequence, tone: tone),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: CaptainTheme.strongText,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Icon(kindIcon,
+                                size: 15, color: CaptainTheme.mutedText),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: tone == _StopTone.collected
+                                      ? CaptainTheme.mutedText
+                                      : subtitleColor,
                                 ),
                               ),
-                              if (stop.isBulk) ...[
-                                const SizedBox(width: 6),
-                                _StopKindBadge(
-                                  label: 'Bulk',
-                                  color: CaptainTheme.gold,
-                                ),
-                              ],
-                              if (stop.isWithoutQr) ...[
-                                const SizedBox(width: 6),
-                                _StopKindBadge(
-                                  label: 'No QR',
-                                  color: CaptainTheme.mutedText,
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 3),
+                            ),
+                          ],
+                        ),
+                        if (reasonText.isNotEmpty) ...[
+                          const SizedBox(height: 2),
                           Text(
-                            done
-                                ? 'Collected'
-                                    '${stop.collectedWeightKg != null ? ' • ${stop.collectedWeightKg!.toStringAsFixed(1)} kg' : ''}'
-                                    '${stop.collectedAt != null ? ' • ${TimeOfDay.fromDateTime(stop.collectedAt!.toLocal()).format(context)}' : ''}'
-                                : skipped
-                                    ? 'Collect later'
-                                    : missed
-                                        ? 'Not available'
-                                        : (isNext
-                                            ? 'Next household — tap to collect'
-                                            : (stop.address ??
-                                                'Household ${stop.sequence}')),
+                            reasonText,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: tone == _StopTone.pending
-                                  ? CaptainTheme.mutedText
-                                  : statusColor,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: subtitleColor,
                             ),
                           ),
-                          if (stop.customerWaiting) ...[
-                            const SizedBox(height: 6),
-                            _CustomerHomeBadge(stop: stop),
-                          ],
                         ],
-                      ),
+                        if (tags.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Wrap(spacing: 6, runSpacing: 4, children: tags),
+                        ],
+                        if (extra != null) ...[
+                          const SizedBox(height: 6),
+                          extra!,
+                        ],
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    // Eye button — opens the per-waste-type breakdown for
-                    // this collection (Wet/Dry/... kg). Only meaningful once
-                    // collected.
-                    if (done)
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(),
-                        padding: const EdgeInsets.all(4),
-                        onPressed: () => _showBreakdown(context),
-                        icon: Icon(
-                          Icons.visibility_outlined,
-                          size: 19,
-                          color: CaptainTheme.mutedText,
-                        ),
-                      ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      done
-                          ? Icons.verified_rounded
-                          : (skipped || missed)
-                              ? Icons.error_outline_rounded
-                              : Icons.chevron_right_rounded,
-                      color: statusColor,
-                      size: 20,
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 6),
+                  _trailing(),
+                ],
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  void _showBreakdown(BuildContext context) {
-    final rows = stop.wasteBreakdown
-        .map((e) =>
-            WasteBreakdownRow(wasteType: e.wasteType, weightKg: e.weightKg))
-        .toList();
-    // A legacy collection with no per-type split recorded still has the
-    // combined total — fall back to a single "Waste Collected" row rather
-    // than showing an empty window for a genuinely collected stop.
-    if (rows.isEmpty && stop.collectedWeightKg != null) {
-      rows.add(WasteBreakdownRow(
-        wasteType: 'Waste Collected',
-        weightKg: stop.collectedWeightKg!,
-      ));
+  Widget _trailing() {
+    switch (tone) {
+      case _StopTone.collected:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (weightKg != null)
+              Text(
+                '${weightKg!.toStringAsFixed(1)} kg',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: CaptainTheme.success,
+                ),
+              ),
+            if (onBreakdown != null)
+              IconButton(
+                tooltip: 'What was collected',
+                onPressed: onBreakdown,
+                icon: Icon(Icons.visibility_outlined,
+                    size: 22, color: CaptainTheme.mutedText),
+              )
+            else
+              const SizedBox(width: 10),
+          ],
+        );
+      case _StopTone.skipped:
+        return _StateChip(
+          label: 'Later',
+          color: CaptainTheme.gold,
+          background: CaptainTheme.goldSoft,
+        );
+      case _StopTone.missed:
+        return _StateChip(
+          label: 'Not available',
+          color: CaptainTheme.danger,
+          background: CaptainTheme.dangerSoft,
+        );
+      case _StopTone.next:
+      case _StopTone.pending:
+        return Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Icon(Icons.chevron_right_rounded,
+              size: 26,
+              color: tone == _StopTone.next
+                  ? CaptainTheme.next
+                  : CaptainTheme.faintText),
+        );
     }
-    showWasteBreakdownWindow(
-      context,
-      title: stop.customerName,
-      subtitle: stop.address ?? 'Household ${stop.sequence}',
-      rows: rows,
-      imageUrl: stop.collectionImageUrl,
+  }
+}
+
+/// 40px circle carrying the stop's route number in its state colour:
+/// done ✓ green · later amber · not available red · next solid blue ·
+/// pending grey.
+class _SeqBadge extends StatelessWidget {
+  const _SeqBadge({required this.sequence, required this.tone});
+
+  final int sequence;
+  final _StopTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final (bg, fg) = switch (tone) {
+      _StopTone.collected => (CaptainTheme.success, Colors.white),
+      _StopTone.skipped => (CaptainTheme.goldSoft, CaptainTheme.gold),
+      _StopTone.missed => (CaptainTheme.dangerSoft, CaptainTheme.danger),
+      _StopTone.next => (CaptainTheme.next, Colors.white),
+      _StopTone.pending => (CaptainTheme.pendingSoft, CaptainTheme.mutedText),
+    };
+    return Container(
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+      child: tone == _StopTone.collected
+          ? Icon(Icons.check_rounded, size: 22, color: fg)
+          : Padding(
+              padding: const EdgeInsets.all(4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$sequence',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ),
     );
   }
+}
 
-  /// Open the customer action drawer (Collect / Collect later / Not available)
-  /// — the same sheet the QR scan shows — then ALWAYS refresh the list so the
-  /// tile reflects the backend (turns green when collected, red/orange when
-  /// not-available / collect-later). We refresh unconditionally because the
-  /// collect screen's return value isn't reliable (back button vs "Back to
-  /// home" return different things), and the source of truth is the backend.
-  Future<void> _openHouseholdCollection(BuildContext context) async {
-    await showHouseholdActionSheet(
-      context,
-      customerId: stop.customerUniqueId,
-      customerName: stop.customerName,
-      contactNo: stop.contactNo ?? '',
-      latitude: stop.latitude?.toString() ?? '',
-      longitude: stop.longitude?.toString() ?? '',
-      assignmentId: assignmentId,
-      currentStatus: stop.isCollected ? 'collected' : stop.status,
+class _StateChip extends StatelessWidget {
+  const _StateChip({
+    required this.label,
+    required this.color,
+    required this.background,
+  });
+
+  final String label;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
     );
-    await onChanged();
+  }
+}
+
+class _EmptyList extends StatelessWidget {
+  const _EmptyList({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
+      decoration: BoxDecoration(
+        color: CaptainTheme.surface,
+        borderRadius: CaptainTheme.cardRadius,
+        border: Border.all(color: CaptainTheme.hairline),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: CaptainTheme.mutedText,
+        ),
+      ),
+    );
   }
 }
 
@@ -2521,7 +2270,7 @@ class _SectionTitle extends StatelessWidget {
         Text(
           title,
           style: TextStyle(
-            fontSize: 15.5,
+            fontSize: 18,
             fontWeight: FontWeight.w800,
             color: CaptainTheme.strongText,
           ),
@@ -2531,7 +2280,7 @@ class _SectionTitle extends StatelessWidget {
           Text(
             trailing!,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: FontWeight.w700,
               color: CaptainTheme.mutedText,
             ),
@@ -2571,7 +2320,7 @@ class _MessageView extends StatelessWidget {
       onRefresh: onAction,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(32, 90, 32, 32),
+        padding: const EdgeInsets.fromLTRB(16, 64, 16, 32),
         children: [
           Center(
             child: CaptainGlassCard(
@@ -2595,7 +2344,7 @@ class _MessageView extends StatelessWidget {
                   Text(
                     title,
                     style: TextStyle(
-                      fontSize: 17,
+                      fontSize: 20,
                       fontWeight: FontWeight.w800,
                       color: CaptainTheme.strongText,
                     ),
@@ -2605,7 +2354,7 @@ class _MessageView extends StatelessWidget {
                     message,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 15,
                       color: CaptainTheme.mutedText,
                       height: 1.4,
                     ),
@@ -2618,10 +2367,11 @@ class _MessageView extends StatelessWidget {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: CaptainTheme.accent,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 12),
+                      minimumSize: const Size(0, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      elevation: 0,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: CaptainTheme.controlRadius,
                       ),
                     ),
                   ),
@@ -2649,7 +2399,7 @@ class _CustomerHomeBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: CaptainTheme.success.withValues(alpha: 0.14),
+        color: CaptainTheme.successSoft,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -2665,7 +2415,7 @@ class _CustomerHomeBadge extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 color: CaptainTheme.success,
               ),
@@ -2688,7 +2438,7 @@ class _StopKindBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(6),
@@ -2697,7 +2447,7 @@ class _StopKindBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 12,
           fontWeight: FontWeight.w800,
           color: color,
         ),

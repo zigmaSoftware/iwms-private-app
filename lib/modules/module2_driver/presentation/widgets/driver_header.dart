@@ -7,8 +7,9 @@ import 'package:iwms_private_app/modules/module3_operator/presentation/screens/a
 
 /// Captain identity and actions shown directly on the page canvas.
 ///
-/// Carries only the essentials — a tappable avatar (doubles as the
-/// face-registration entry point), the driver's name, and a logout affordance. The old
+/// Captain 2 top bar: a tappable avatar (doubles as the face-registration
+/// entry point), name + ward, a 48px notifications bell, and a ⋮ menu holding
+/// "Report a problem" and "Log out" (with confirmation). The old
 /// "Good morning" greeting, designation line and ID badge were dropped to keep
 /// it clean and give the screen below more room.
 ///
@@ -137,27 +138,21 @@ class _DriverHeaderState extends State<DriverHeader> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = widget.collapsed;
     return AnimatedPadding(
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeInOutCubic,
-      padding: widget.collapsed
-          ? const EdgeInsets.fromLTRB(14, 6, 12, 6)
-          : const EdgeInsets.fromLTRB(16, 12, 14, 14),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(14, 4, 6, 4)
+          : const EdgeInsets.fromLTRB(16, 10, 8, 10),
       child: Row(
         children: [
-          _buildAvatarButton(compact: widget.collapsed),
-          const SizedBox(width: 11),
-          Expanded(child: _buildIdentity(compact: widget.collapsed)),
-          const SizedBox(width: 8),
-          if (widget.onNotificationsTap != null) ...[
-            _notificationsButton(compact: widget.collapsed),
-            const SizedBox(width: 4),
-          ],
-          if (widget.onDangerTap != null) ...[
-            _dangerButton(compact: widget.collapsed),
-            const SizedBox(width: 4),
-          ],
-          _logoutButton(compact: widget.collapsed),
+          _buildAvatarButton(compact: compact),
+          const SizedBox(width: 12),
+          Expanded(child: _buildIdentity(compact: compact)),
+          if (widget.onNotificationsTap != null)
+            _notificationsButton(compact: compact),
+          _overflowMenu(compact: compact),
         ],
       ),
     );
@@ -171,63 +166,35 @@ class _DriverHeaderState extends State<DriverHeader> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!compact)
-          Text(
-            'Captain',
-            style: TextStyle(
-              fontSize: 10.5,
-              color: CaptainTheme.mutedText,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-            ),
-          ),
-        if (!compact) const SizedBox(height: 2),
         Text(
           _toTitleCase(widget.name),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: compact ? 14 : 18,
+            fontSize: compact ? 15 : 18,
             color: CaptainTheme.strongText,
             fontWeight: FontWeight.w800,
-            height: 1.1,
+            height: 1.15,
           ),
         ),
-        if (hasLocation) ...[
-          SizedBox(height: compact ? 1 : 3),
+        if (hasLocation && !compact) ...[
+          const SizedBox(height: 2),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.location_on_rounded,
-                size: compact ? 11 : 13,
-                color: CaptainTheme.accent,
-              ),
+              Icon(Icons.location_on_rounded,
+                  size: 14, color: CaptainTheme.accent),
               const SizedBox(width: 3),
               Flexible(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: 'Ward: ',
-                        style: TextStyle(
-                          fontSize: compact ? 10.5 : 12.5,
-                          color: CaptainTheme.mutedText,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      TextSpan(
-                        text: location,
-                        style: TextStyle(
-                          fontSize: compact ? 10.5 : 12.5,
-                          color: CaptainTheme.strongText,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
+                child: Text(
+                  'Ward $location',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: CaptainTheme.mutedText,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -238,46 +205,47 @@ class _DriverHeaderState extends State<DriverHeader> {
   }
 
   Widget _notificationsButton({required bool compact}) {
-    final double d = compact ? 32 : 38;
+    final double d = compact ? 40 : CaptainTheme.minTap;
+    final count = widget.unreadNotificationCount;
     return SizedBox(
       width: d,
       height: d,
       child: Stack(
         clipBehavior: Clip.none,
+        alignment: Alignment.center,
         children: [
-          Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              icon: Icon(Icons.notifications_none_rounded,
-                  color: CaptainTheme.strongText, size: compact ? 16 : 18),
-              onPressed: widget.onNotificationsTap,
-              tooltip: 'Notifications',
-            ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            icon: Icon(Icons.notifications_none_rounded,
+                color: CaptainTheme.strongText, size: compact ? 22 : 24),
+            onPressed: widget.onNotificationsTap,
+            tooltip: 'Notifications',
           ),
-          if (widget.unreadNotificationCount > 0)
+          if (count > 0)
             Positioned(
-              top: -2,
-              right: -2,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                decoration: BoxDecoration(
-                  color: CaptainTheme.danger,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CaptainTheme.background, width: 1),
-                ),
-                child: Text(
-                  widget.unreadNotificationCount > 9
-                      ? '9+'
-                      : '${widget.unreadNotificationCount}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
+              top: compact ? 4 : 6,
+              right: compact ? 4 : 6,
+              child: IgnorePointer(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  constraints:
+                      const BoxConstraints(minWidth: 18, minHeight: 18),
+                  decoration: BoxDecoration(
+                    color: CaptainTheme.danger,
+                    borderRadius: BorderRadius.circular(9),
+                    border:
+                        Border.all(color: CaptainTheme.background, width: 1.5),
+                  ),
+                  child: Text(
+                    count > 9 ? '9+' : '$count',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      height: 1.2,
+                    ),
                   ),
                 ),
               ),
@@ -287,49 +255,100 @@ class _DriverHeaderState extends State<DriverHeader> {
     );
   }
 
-  Widget _dangerButton({required bool compact}) {
-    final double d = compact ? 32 : 38;
+  /// ⋮ menu: the rare actions (report a problem, log out) live here so the
+  /// bar keeps one clear action — notifications.
+  Widget _overflowMenu({required bool compact}) {
+    final double d = compact ? 40 : CaptainTheme.minTap;
     return SizedBox(
       width: d,
       height: d,
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: IconButton(
-          padding: EdgeInsets.zero,
-          icon: Icon(Icons.warning_amber_rounded,
-              color: CaptainTheme.danger, size: compact ? 16 : 18),
-          onPressed: widget.onDangerTap,
-          tooltip: 'Report an issue',
+      child: PopupMenuButton<String>(
+        tooltip: 'More',
+        padding: EdgeInsets.zero,
+        icon: Icon(Icons.more_vert_rounded,
+            color: CaptainTheme.strongText, size: compact ? 22 : 24),
+        color: CaptainTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: CaptainTheme.controlRadius,
+          side: BorderSide(color: CaptainTheme.hairline),
         ),
+        onSelected: (value) {
+          if (value == 'report') widget.onDangerTap?.call();
+          if (value == 'logout') _confirmLogout();
+        },
+        itemBuilder: (_) => [
+          if (widget.onDangerTap != null)
+            _menuItem('report', Icons.warning_amber_rounded,
+                'Report a problem', CaptainTheme.danger),
+          _menuItem('logout', Icons.logout_rounded, 'Log out',
+              CaptainTheme.strongText),
+        ],
       ),
     );
   }
 
-  Widget _logoutButton({required bool compact}) {
-    final double d = compact ? 32 : 38;
-    return SizedBox(
-      width: d,
-      height: d,
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: IconButton(
-          padding: EdgeInsets.zero,
-          icon: Icon(Icons.logout_rounded,
-              color: CaptainTheme.strongText, size: compact ? 16 : 18),
-          onPressed: widget.onLogout,
-          tooltip: 'Logout',
-        ),
+  PopupMenuItem<String> _menuItem(
+      String value, IconData icon, String label, Color color) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: CaptainTheme.minTap,
+      child: Row(
+        children: [
+          Icon(icon, size: 22, color: color),
+          const SizedBox(width: 12),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Future<void> _confirmLogout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: CaptainTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: CaptainTheme.cardRadius,
+        ),
+        title: Text('Log out?',
+            style: TextStyle(
+                color: CaptainTheme.strongText, fontWeight: FontWeight.w800)),
+        content: Text(
+          'You will need to sign in again to see your trips.',
+          style: TextStyle(color: CaptainTheme.mutedText, fontSize: 15),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            style:
+                TextButton.styleFrom(foregroundColor: CaptainTheme.mutedText),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: CaptainTheme.danger,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 44),
+            ),
+            child: const Text('Log out'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) widget.onLogout();
   }
 
   Widget _buildAvatarButton({required bool compact}) {
-    final double outer = compact ? 34 : 50;
-    final double radius = compact ? 15 : 23;
+    final double outer = compact ? 36 : 48;
+    final double radius = compact ? 16 : 22;
     return GestureDetector(
       onTap: () async {
         // Not registered yet: the avatar reads "Register", so open the employee
@@ -368,23 +387,12 @@ class _DriverHeaderState extends State<DriverHeader> {
         height: outer,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          gradient: LinearGradient(
-            colors: [CaptainTheme.accent, CaptainTheme.accentDeep],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: CaptainTheme.accent.withValues(alpha: 0.28),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
-            ),
-          ],
+          color: CaptainTheme.accent,
         ),
         padding: const EdgeInsets.all(2),
         child: CircleAvatar(
           radius: radius,
-          backgroundColor: Colors.white,
+          backgroundColor: CaptainTheme.accentSoft,
           backgroundImage: (hasProfile && imageName != null)
               ? NetworkImage(_convertToUrl(imageName!))
               : null,
@@ -409,7 +417,7 @@ class _DriverHeaderState extends State<DriverHeader> {
                             Text(
                               'Register',
                               style: TextStyle(
-                                fontSize: 7.5,
+                                fontSize: 8,
                                 fontWeight: FontWeight.w800,
                                 color: CaptainTheme.primary,
                               ),
