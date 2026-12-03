@@ -56,6 +56,11 @@
             android:value="iwms_default_channel" />
     </application>
     <queries>
+        <!-- Supervisor call buttons (url_launcher tel:). -->
+        <intent>
+            <action android:name="android.intent.action.DIAL"/>
+            <data android:scheme="tel"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
