@@ -5,12 +5,17 @@ import 'package:intl/intl.dart';
 import 'package:iwms_private_app/core/di.dart';
 import '../../data/supervisor_models.dart';
 import '../../data/supervisor_repository.dart';
-import '../theme/supervisor_theme.dart';
+import '../widgets/kit/kit.dart';
+import '../widgets/supervisor_animated_nav_bar.dart';
 import '../widgets/supervisor_assignment_card.dart';
 import '../widgets/supervisor_assignment_detail_sheet.dart';
 
 /// Assignment-based history includes completed/cancelled trips with no log.
 /// Query filters and pagination run on the server across the whole result set.
+///
+/// Layout: debounced search, Today / Yesterday / 7 days / Custom, outcome and
+/// Re-trips / Exceptions chips, a result count, cards grouped under date
+/// headers, and automatic "load more" near the end (button kept as fallback).
 class SupervisorHistoryScreen extends StatefulWidget {
   const SupervisorHistoryScreen(
       {super.key,
@@ -28,6 +33,8 @@ class SupervisorHistoryScreen extends StatefulWidget {
   State<SupervisorHistoryScreen> createState() =>
       _SupervisorHistoryScreenState();
 }
+
+enum _Preset { today, yesterday, week, custom }
 
 class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
     with WidgetsBindingObserver {
@@ -60,7 +67,60 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
     _from =
         widget.initialDate ?? _serviceDate?.subtract(const Duration(days: 6));
     _to = widget.initialDate ?? _serviceDate;
+    _scroll.addListener(_onScroll);
     _load();
+  }
+
+  /// Fetch the next page when the user nears the end.
+  void _onScroll() {
+    if (!_scroll.hasClients || !_hasMore || _loadingMore || _loading) return;
+    if (_error != null) return; // the Retry button handles failures
+    if (_scroll.position.extentAfter < 600) _load(more: true);
+  }
+
+  bool _sameDay(DateTime? a, DateTime? b) =>
+      a != null &&
+      b != null &&
+      a.year == b.year &&
+      a.month == b.month &&
+      a.day == b.day;
+
+  _Preset get _preset {
+    final sd = _serviceDate;
+    if (sd == null || _from == null || _to == null) return _Preset.week;
+    final yesterday = sd.subtract(const Duration(days: 1));
+    if (_sameDay(_from, sd) && _sameDay(_to, sd)) return _Preset.today;
+    if (_sameDay(_from, yesterday) && _sameDay(_to, yesterday)) {
+      return _Preset.yesterday;
+    }
+    if (_sameDay(_to, sd) &&
+        _sameDay(_from, sd.subtract(const Duration(days: 6)))) {
+      return _Preset.week;
+    }
+    return _Preset.custom;
+  }
+
+  void _setPreset(_Preset p) {
+    switch (p) {
+      case _Preset.today:
+        _range(1);
+      case _Preset.yesterday:
+        _range(1, yesterday: true);
+      case _Preset.week:
+        _range(7);
+      case _Preset.custom:
+        _dateRange();
+    }
+  }
+
+  void _resetFilters() {
+    setState(() {
+      _status = null;
+      _retripOnly = false;
+      _exceptionsOnly = false;
+      _search.clear();
+    });
+    _range(7);
   }
 
   @override
@@ -118,6 +178,7 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
         _count = page.count;
         _offset = (more ? _offset : 0) + page.items.length;
         _hasMore = page.hasMore && page.items.isNotEmpty;
+        _failedMore = false;
         _loading = false;
         _loadingMore = false;
       });
@@ -173,8 +234,23 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
     _filterChanged();
   }
 
+  void _onSearch(String _) {
+    _debounce?.cancel();
+    _generation++;
+    setState(() {
+      _items = [];
+      _count = 0;
+      _loading = true;
+    });
+    _debounce = Timer(const Duration(milliseconds: 350), _filterChanged);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final ready = _serviceDate != null;
+    final bottomPad = widget.embedded
+        ? kSupervisorNavBarHeight + MediaQuery.viewPaddingOf(context).bottom + 24
+        : MediaQuery.viewPaddingOf(context).bottom + 24;
     final body = RefreshIndicator(
         color: SupervisorTheme.accent,
         onRefresh: _load,
@@ -184,161 +260,150 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
             slivers: [
               SliverToBoxAdapter(
                   child: Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                      padding: EdgeInsets.fromLTRB(
+                          16, widget.embedded ? 0 : 12, 16, 4),
                       child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            TextField(
-                                controller: _search,
-                                style: SupervisorTheme.inputTextStyle,
-                                decoration: SupervisorTheme.inputDecoration(
-                                        'Search history',
-                                        hintText:
-                                            'Trip, vehicle, driver or area')
-                                    .copyWith(
-                                        prefixIcon: const Icon(Icons.search)),
-                                onChanged: (_) {
-                                  _debounce?.cancel();
-                                  _generation++;
-                                  setState(() {
-                                    _items = [];
-                                    _count = 0;
-                                    _loading = true;
-                                  });
-                                  _debounce = Timer(
-                                      const Duration(milliseconds: 350),
-                                      _filterChanged);
-                                }),
-                            Wrap(spacing: 8, children: [
-                              TextButton(
-                                  onPressed: _serviceDate == null
-                                      ? null
-                                      : () => _range(1),
-                                  child: const Text('Today')),
-                              TextButton(
-                                  onPressed: _serviceDate == null
-                                      ? null
-                                      : () => _range(1, yesterday: true),
-                                  child: const Text('Yesterday')),
-                              TextButton(
-                                  onPressed: _serviceDate == null
-                                      ? null
-                                      : () => _range(7),
-                                  child: const Text('Last 7 days')),
-                              TextButton.icon(
-                                  onPressed:
-                                      _serviceDate == null ? null : _dateRange,
-                                  icon: const Icon(Icons.date_range, size: 18),
-                                  label: const Text('Custom')),
-                            ]),
+                            SSearchField(
+                              controller: _search,
+                              hint: 'Search trip, vehicle, driver or area',
+                              onChanged: _onSearch,
+                            ),
+                            const SizedBox(height: 10),
+                            IgnorePointer(
+                              ignoring: !ready,
+                              child: Opacity(
+                                opacity: ready ? 1 : 0.5,
+                                child: SSegmented<_Preset>(
+                                  selected: _preset,
+                                  onChanged: _setPreset,
+                                  segments: const [
+                                    SSegment(_Preset.today, 'Today'),
+                                    SSegment(_Preset.yesterday, 'Yesterday'),
+                                    SSegment(_Preset.week, '7 days'),
+                                    SSegment(_Preset.custom, 'Custom'),
+                                  ],
+                                ),
+                              ),
+                            ),
                             if (_from != null && _to != null)
-                              Text(
-                                  '${DateFormat('d MMM yyyy').format(_from!)} – ${DateFormat('d MMM yyyy').format(_to!)}',
-                                  style: const TextStyle(
-                                      color: SupervisorTheme.mutedText,
-                                      fontSize: 12)),
-                            Wrap(spacing: 8, children: [
-                              for (final entry in <String?, String>{
-                                null: 'All outcomes',
-                                'Completed': 'Completed',
-                                'Cancelled': 'Cancelled'
-                              }.entries)
-                                ChoiceChip(
-                                    label: Text(entry.value),
-                                    selected: _status == entry.key,
-                                    onSelected: (_) {
-                                      setState(() => _status = entry.key);
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.date_range_rounded,
+                                        size: 18,
+                                        color: SupervisorTheme.mutedText),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                          _sameDay(_from, _to)
+                                              ? DateFormat('EEEE, d MMM yyyy')
+                                                  .format(_from!)
+                                              : '${DateFormat('d MMM').format(_from!)} – ${DateFormat('d MMM yyyy').format(_to!)}',
+                                          style: SupervisorText.caption
+                                              .copyWith(fontSize: 14)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            const SizedBox(height: 10),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(children: [
+                                for (final entry in <String?, String>{
+                                  null: 'All outcomes',
+                                  'Completed': 'Completed',
+                                  'Cancelled': 'Cancelled'
+                                }.entries) ...[
+                                  SToggleChip(
+                                      label: entry.value,
+                                      selected: _status == entry.key,
+                                      onTap: () {
+                                        setState(() => _status = entry.key);
+                                        _filterChanged();
+                                      }),
+                                  const SizedBox(width: 8),
+                                ],
+                                SToggleChip(
+                                    label: 'Re-trips',
+                                    icon: Icons.replay_rounded,
+                                    selected: _retripOnly,
+                                    onTap: () {
+                                      setState(
+                                          () => _retripOnly = !_retripOnly);
                                       _filterChanged();
                                     }),
-                              FilterChip(
-                                  label: const Text('Re-Trips'),
-                                  selected: _retripOnly,
-                                  onSelected: (v) {
-                                    setState(() => _retripOnly = v);
-                                    _filterChanged();
-                                  }),
-                              FilterChip(
-                                  label: const Text('With exceptions'),
-                                  selected: _exceptionsOnly,
-                                  onSelected: (v) {
-                                    setState(() => _exceptionsOnly = v);
-                                    _filterChanged();
-                                  }),
-                            ]),
+                                const SizedBox(width: 8),
+                                SToggleChip(
+                                    label: 'With exceptions',
+                                    icon: Icons.report_gmailerrorred_rounded,
+                                    selected: _exceptionsOnly,
+                                    onTap: () {
+                                      setState(() =>
+                                          _exceptionsOnly = !_exceptionsOnly);
+                                      _filterChanged();
+                                    }),
+                              ]),
+                            ),
                             if (!_loading)
-                              Text('$_count trips',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Text(
+                                    _count == 1 ? '1 trip' : '$_count trips',
+                                    style: SupervisorText.label),
+                              ),
                           ]))),
               if (_loading)
-                const SliverToBoxAdapter(
-                    child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: CircularProgressIndicator())))
+                const SliverToBoxAdapter(child: SLoading())
               else ...[
                 if (_error != null)
                   SliverToBoxAdapter(
                       child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(children: [
-                            Text(_error!),
-                            if (_items.isNotEmpty)
-                              const Text('Showing previously loaded trips.',
-                                  style: TextStyle(
-                                      color: SupervisorTheme.mutedText)),
-                            TextButton(
-                                onPressed: () => _load(more: _failedMore),
-                                child: const Text('Retry')),
-                          ]))),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                          child: SBanner(
+                            tone: SupervisorTone.problem,
+                            message: _items.isEmpty
+                                ? _error!
+                                : '$_error Showing previously loaded trips.',
+                            actionLabel: 'Retry',
+                            onAction: () => _load(more: _failedMore),
+                          ))),
                 if (_items.isEmpty && _error == null)
                   SliverToBoxAdapter(
                       child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              vertical: 36, horizontal: 20),
-                          child: Column(children: [
-                            const Icon(Icons.history,
-                                size: 44, color: SupervisorTheme.accent),
-                            const SizedBox(height: 12),
-                            const Text(
-                                'No trips match this date range and filters.',
-                                textAlign: TextAlign.center),
-                            TextButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _status = null;
-                                    _retripOnly = false;
-                                    _exceptionsOnly = false;
-                                    _search.clear();
-                                  });
-                                  _range(7);
-                                },
-                                child: const Text('Reset filters')),
-                          ]))),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: SCard(
+                            child: SEmpty(
+                              icon: Icons.history_rounded,
+                              title: 'No trips found',
+                              message:
+                                  'No trips match this date range and filters.',
+                              actionLabel: 'Reset filters',
+                              onAction: _resetFilters,
+                            ),
+                          ))),
                 SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
                     sliver: SliverList(
                         delegate: SliverChildBuilderDelegate((context, index) {
                       final a = _items[index];
                       final date = a.tripDate == null
                           ? 'Date unavailable'
-                          : DateFormat('EEE, d MMM yyyy').format(a.tripDate!);
+                          : DateFormat('EEEE, d MMM yyyy').format(a.tripDate!);
                       final showDate = index == 0 ||
                           _items[index - 1].tripDate != a.tripDate;
                       return Padding(
                           key: ValueKey(a.uniqueId),
-                          padding: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.only(bottom: 10),
                           child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 if (showDate)
                                   Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 10),
-                                      child: Text(date,
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              color:
-                                                  SupervisorTheme.mutedText))),
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: SSectionHeader(title: date)),
                                 SupervisorAssignmentCard(
                                     assignment: a,
                                     historical: true,
@@ -349,24 +414,20 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
                     }, childCount: _items.length))),
                 if (_hasMore)
                   SliverToBoxAdapter(
-                      child: Center(
-                          child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: _loadingMore
-                                  ? const CircularProgressIndicator()
-                                  : OutlinedButton(
-                                      onPressed: () => _load(more: true),
-                                      child: const Text('Load more trips'))))),
+                      child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: SLoadMore(
+                            loading: _loadingMore,
+                            label: 'Load more trips',
+                            onTap: () => _load(more: true),
+                          ))),
               ],
-              const SliverToBoxAdapter(child: SizedBox(height: 130)),
+              SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
             ]));
     if (widget.embedded) return body;
     return Scaffold(
         backgroundColor: SupervisorTheme.background,
-        appBar: AppBar(
-            title: const Text('Trip history'),
-            backgroundColor: SupervisorTheme.primary,
-            foregroundColor: Colors.white),
+        appBar: const SAppBar(title: 'Trip history'),
         body: body);
   }
 }

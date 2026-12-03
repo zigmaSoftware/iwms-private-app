@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:iwms_private_app/core/di.dart';
 import 'package:iwms_private_app/core/permissions/feature_access.dart';
+import 'package:iwms_private_app/core/ui/app_flash.dart';
 import '../../data/supervisor_models.dart';
 import '../../data/supervisor_repository.dart';
 import '../screens/supervisor_breakdowns_screen.dart';
-import '../theme/supervisor_theme.dart';
+import 'kit/kit.dart';
 import 'supervisor_substitute_staff_sheet.dart';
 
 enum _TripAction { staff, breakdown, approve, reject, cancel }
 
+/// "Trip actions": one icon tile per permitted action, each with a one-line
+/// explanation. Reject / Cancel are destructive and ask for a reason;
+/// Approve asks for confirmation. Same permission rules as before.
 class SupervisorTripActionsSheet {
   static Future<bool?> show(
     BuildContext context, {
@@ -22,57 +26,136 @@ class SupervisorTripActionsSheet {
         .canDo('schedule-setup', 'alternative-staff-templates', action: 'add');
     final canBreakdown =
         context.canDo('schedule-operations', 'vehicle-breakdowns');
-    final actions = <_TripAction, String>{
-      if (canStaff) _TripAction.staff: 'Substitute staff',
+    final actions = <_TripAction, _Spec>{
+      if (canStaff)
+        _TripAction.staff: const _Spec(
+            Icons.swap_horiz_rounded,
+            'Substitute staff',
+            'Swap in an alternate team for this trip',
+            SupervisorTone.running),
       if (canBreakdown && assignment?.hasPendingBreakdown == true)
-        _TripAction.breakdown: 'Review vehicle breakdown',
+        _TripAction.breakdown: const _Spec(
+            Icons.car_crash_outlined,
+            'Review vehicle breakdown',
+            'Approve a replacement so the route continues',
+            SupervisorTone.problem),
       if (canEdit &&
           assignment?.isScheduled == true &&
           assignment?.isPendingApproval == true) ...{
-        _TripAction.approve: 'Approve assignment',
-        _TripAction.reject: 'Reject assignment',
+        _TripAction.approve: const _Spec(
+            Icons.check_circle_outline_rounded,
+            'Approve assignment',
+            'Confirm the crew and vehicle for this trip',
+            SupervisorTone.done),
+        _TripAction.reject: const _Spec(
+            Icons.block_rounded,
+            'Reject assignment',
+            'Send it back with a reason',
+            SupervisorTone.problem),
       },
       if (canEdit && assignment?.isScheduled == true)
-        _TripAction.cancel: 'Cancel unstarted trip',
+        _TripAction.cancel: const _Spec(
+            Icons.cancel_outlined,
+            'Cancel unstarted trip',
+            'The trip will not run today',
+            SupervisorTone.problem),
     };
-    final selected = await showModalBottomSheet<_TripAction>(
-        context: context,
-        backgroundColor: SupervisorTheme.surface,
-        isScrollControlled: true,
-        builder: (sheetContext) => SafeArea(
-            child: SingleChildScrollView(
-                child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                    child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Trip actions',
-                              style: TextStyle(
-                                  fontSize: 20, fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 12),
-                          if (actions.isEmpty)
-                            const Text(
-                                'No changes are available for this trip with your current permissions.'),
-                          for (final entry in actions.entries)
-                            ListTile(
-                                title: Text(entry.value),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: () =>
-                                    Navigator.of(sheetContext).pop(entry.key)),
-                        ])))));
+    final selected = await SSheet.show<_TripAction>(
+      context,
+      builder: (sheetContext) => SSheet(
+        title: 'Trip actions',
+        subtitle: assignment == null
+            ? null
+            : [assignment.areaName, assignment.vehicleNo]
+                .where((v) => v.trim().isNotEmpty)
+                .join(' · '),
+        child: actions.isEmpty
+            ? const SEmpty(
+                icon: Icons.lock_outline_rounded,
+                title: 'No actions available',
+                message:
+                    'No changes are available for this trip with your current permissions.',
+              )
+            : Column(
+                children: [
+                  for (final e in actions.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SCard(
+                        onTap: () => Navigator.of(sheetContext).pop(e.key),
+                        padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+                        child: Row(
+                          children: [
+                            SIconSquare(
+                                icon: e.value.icon,
+                                color: e.value.tone.color,
+                                soft: e.value.tone.soft),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(e.value.title,
+                                      style: SupervisorText.label.copyWith(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                          color: e.value.tone ==
+                                                  SupervisorTone.problem
+                                              ? SupervisorTheme.danger
+                                              : SupervisorTheme.strongText)),
+                                  const SizedBox(height: 2),
+                                  Text(e.value.help,
+                                      style: SupervisorText.caption),
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right_rounded,
+                                color: SupervisorTheme.faintText),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
     if (selected == null || !context.mounted) return false;
     if (selected == _TripAction.staff) {
       return SupervisorSubstituteStaffSheet.show(context,
           assignmentId: assignmentId);
     }
     if (selected == _TripAction.breakdown) {
+      final id = assignment?.breakdownInfo['unique_id']?.toString();
       await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => const SupervisorBreakdownsScreen()));
+          builder: (_) => SupervisorBreakdownsScreen(
+              breakdownId: (id == null || id.isEmpty) ? null : id)));
       return true;
     }
-    final reason = await _confirm(context, actions[selected]!,
-        needsReason: selected != _TripAction.approve);
+
+    String? reason;
+    if (selected == _TripAction.approve) {
+      final ok = await SConfirmDialog.show(
+        context,
+        title: 'Approve this trip?',
+        message: 'The crew and vehicle will be confirmed for this trip.',
+        confirmLabel: 'Approve',
+      );
+      reason = ok ? '' : null;
+    } else {
+      final isCancel = selected == _TripAction.cancel;
+      reason = await SReasonDialog.show(
+        context,
+        title: isCancel ? 'Cancel this trip?' : 'Reject this assignment?',
+        message: isCancel
+            ? 'The trip will not run today. The crew will be informed.'
+            : 'The assignment goes back for changes.',
+        label: 'Reason',
+        hint: isCancel ? 'e.g. Vehicle unavailable' : 'What needs to change?',
+        confirmLabel: isCancel ? 'Cancel trip' : 'Reject',
+        required: true,
+        destructive: true,
+      );
+    }
     if (reason == null || !context.mounted) return false;
     try {
       final repo = getIt<SupervisorRepository>();
@@ -83,48 +166,32 @@ class SupervisorTripActionsSheet {
             approve: selected == _TripAction.approve, reason: reason);
       }
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Trip updated.')));
+        AppFlash.success(
+            context,
+            switch (selected) {
+              _TripAction.approve => 'Trip approved.',
+              _TripAction.reject => 'Assignment rejected.',
+              _TripAction.cancel => 'Trip cancelled.',
+              _ => 'Trip updated.',
+            });
       }
       return true;
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(e is SupervisorException
-                ? e.message
-                : 'Could not update the trip. Please refresh and retry.')));
+        AppFlash.error(
+            context,
+            friendlyError(e,
+                fallback: 'Could not update the trip. Please refresh and retry.'));
       }
       return false;
     }
   }
+}
 
-  static Future<String?> _confirm(BuildContext context, String title,
-      {required bool needsReason}) async {
-    var reason = "";
-    final result = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => StatefulBuilder(
-            builder: (_, setDialogState) => AlertDialog(
-                    title: Text(title),
-                    content: needsReason
-                        ? TextField(
-                            maxLines: 3,
-                            onChanged: (value) =>
-                                setDialogState(() => reason = value.trim()),
-                            style: SupervisorTheme.inputTextStyle,
-                            decoration:
-                                SupervisorTheme.inputDecoration('Reason'))
-                        : const Text('Approve this trip assignment?'),
-                    actions: [
-                      TextButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(),
-                          child: const Text('Back')),
-                      FilledButton(
-                          onPressed: needsReason && reason.isEmpty
-                              ? null
-                              : () => Navigator.of(dialogContext).pop(reason),
-                          child: const Text('Confirm')),
-                    ])));
-    return result;
-  }
+class _Spec {
+  const _Spec(this.icon, this.title, this.help, this.tone);
+  final IconData icon;
+  final String title;
+  final String help;
+  final SupervisorTone tone;
 }

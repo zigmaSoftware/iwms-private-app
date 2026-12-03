@@ -86,6 +86,8 @@ class SupervisorAssignmentCard extends StatelessWidget {
                 title: _title,
                 subtitle: '$_waste · ${status.label}',
                 alerts: alerts,
+                assignmentId: a.uniqueId,
+                vehicleNo: a.vehicleNo,
                 onOpenTrip: onTap,
                 onTripActions: a.isRemaining ? onActions : null,
                 onChanged: onAlertHandled,

@@ -926,23 +926,41 @@ class SSearchField extends StatefulWidget {
     required this.hint,
     required this.onChanged,
     this.initialValue = '',
+    this.controller,
   });
 
   final String hint;
   final ValueChanged<String> onChanged;
   final String initialValue;
 
+  /// Optional: lets the host clear the field (e.g. "Reset filters").
+  /// [onChanged] is not called for programmatic changes.
+  final TextEditingController? controller;
+
   @override
   State<SSearchField> createState() => _SSearchFieldState();
 }
 
 class _SSearchFieldState extends State<SSearchField> {
-  late final TextEditingController _controller =
+  late final TextEditingController _own =
       TextEditingController(text: widget.initialValue);
+
+  TextEditingController get _controller => widget.controller ?? _own;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onText);
+  }
+
+  void _onText() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller.removeListener(_onText);
+    _own.dispose();
     super.dispose();
   }
 

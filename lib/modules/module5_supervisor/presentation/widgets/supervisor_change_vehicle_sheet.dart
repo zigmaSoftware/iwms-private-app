@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:iwms_private_app/data/models/vehicle_breakdown_models.dart';
 import 'package:iwms_private_app/data/repositories/vehicle_breakdown_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/core/ui/app_flash.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// "Change vehicle" for a trip that hasn't started — the fix for a trip
 /// blocked because its vehicle is under breakdown (helpDoc
@@ -29,10 +30,8 @@ class SupervisorChangeVehicleSheet extends StatefulWidget {
     DateTime? tripDate,
     String currentVehicleNo = '',
   }) {
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    return SSheet.show<bool>(
+      context,
       builder: (_) => SupervisorChangeVehicleSheet._(
         assignmentId: assignmentId,
         tripDate: tripDate ?? DateTime.now(),
@@ -79,7 +78,8 @@ class _SupervisorChangeVehicleSheetState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = e.toString();
+        _loadError =
+            friendlyError(e, fallback: 'Could not load free vehicles.');
         _loading = false;
       });
     }
@@ -88,6 +88,17 @@ class _SupervisorChangeVehicleSheetState
   Future<void> _submit() async {
     final id = _selectedId;
     if (id == null || _saving) return;
+    final label = _options.firstWhere((o) => o.uniqueId == id).label;
+    final current = widget.currentVehicleNo.isEmpty
+        ? 'the current vehicle'
+        : widget.currentVehicleNo;
+    final ok = await SConfirmDialog.show(
+      context,
+      title: 'Move this trip to $label?',
+      message: 'The trip moves off $current. The crew stays the same.',
+      confirmLabel: 'Change vehicle',
+    );
+    if (!ok || !mounted) return;
     setState(() {
       _saving = true;
       _saveError = null;
@@ -95,15 +106,13 @@ class _SupervisorChangeVehicleSheetState
     try {
       await _repo.changeTripVehicle(widget.assignmentId, id);
       if (!mounted) return;
-      final label = _options.firstWhere((o) => o.uniqueId == id).label;
+      AppFlash.success(context, 'Trip moved to $label.');
       Navigator.of(context).pop(true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Trip moved to $label.')),
-      );
-    } on SupervisorException catch (e) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _saveError = e.message;
+        _saveError =
+            friendlyError(e, fallback: 'Could not change the vehicle.');
         _saving = false;
       });
     }
@@ -111,140 +120,100 @@ class _SupervisorChangeVehicleSheetState
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewPaddingOf(context).bottom;
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      decoration: const BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    return SSheet(
+      title: 'Change vehicle',
+      subtitle:
+          '${widget.currentVehicleNo.isEmpty ? 'The vehicle' : widget.currentVehicleNo} '
+          'is under breakdown. The trip keeps its crew.',
+      actions: SPrimaryButton(
+        label: 'Change vehicle',
+        icon: Icons.swap_horiz_rounded,
+        expand: true,
+        busy: _saving,
+        onPressed: _selectedId == null || _saving ? null : _submit,
       ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(top: 12),
-              decoration: BoxDecoration(
-                color: SupervisorTheme.hairline,
-                borderRadius: BorderRadius.circular(2),
+          if (widget.currentVehicleNo.isNotEmpty) ...[
+            Row(children: [
+              const Text('Current', style: SupervisorText.caption),
+              const SizedBox(width: 8),
+              SPlateChip(widget.currentVehicleNo),
+              const SizedBox(width: 8),
+              const SPill(
+                label: 'Breakdown',
+                color: SupervisorTheme.danger,
+                soft: SupervisorTheme.dangerSoft,
               ),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
-            child: Text(
-              'Change vehicle',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: SupervisorTheme.strongText,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              '${widget.currentVehicleNo.isEmpty ? 'The vehicle' : widget.currentVehicleNo} '
-              'is under breakdown. The trip keeps its crew.',
-              style: const TextStyle(
-                color: SupervisorTheme.mutedText,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          Flexible(child: _body()),
-          if (_saveError != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-              child: Text(
-                _saveError!,
-                style: const TextStyle(color: SupervisorTheme.danger),
-              ),
-            ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(20, 12, 20, 16 + bottom),
-            child: ElevatedButton(
-              onPressed: _selectedId == null || _saving ? null : _submit,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SupervisorTheme.success,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Change vehicle'),
-            ),
-          ),
+            ]),
+            const SizedBox(height: 14),
+          ],
+          _body(),
+          if (_saveError != null) ...[
+            const SizedBox(height: 10),
+            SBanner(message: _saveError!, tone: SupervisorTone.problem),
+          ],
         ],
       ),
     );
   }
 
   Widget _body() {
-    if (_loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 40),
-        child: Center(
-            child: CircularProgressIndicator(color: SupervisorTheme.accent)),
-      );
-    }
+    if (_loading) return const SLoading(padding: EdgeInsets.all(24));
     if (_loadError != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(_loadError!,
-                style: const TextStyle(color: SupervisorTheme.mutedText)),
-            TextButton(onPressed: _load, child: const Text('Retry')),
-          ],
-        ),
+      return SBanner(
+        message: _loadError!,
+        tone: SupervisorTone.problem,
+        actionLabel: 'Retry',
+        onAction: _load,
       );
     }
     if (_options.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
-        child: Text(
-          'No vehicle is free that day. The trip stays blocked until a '
-          'vehicle frees up or this one is marked repaired.',
-          style: TextStyle(
-            color: SupervisorTheme.danger,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
+      return const SBanner(
+        tone: SupervisorTone.problem,
+        title: 'No vehicle is free that day',
+        message:
+            'The trip stays blocked until a vehicle frees up or this one is marked repaired.',
       );
     }
-    return ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SSectionHeader(title: 'Free vehicles', count: _options.length),
         for (final o in _options)
-          ListTile(
-            onTap: _saving ? null : () => setState(() => _selectedId = o.uniqueId),
-            leading: Icon(
-              _selectedId == o.uniqueId
-                  ? Icons.radio_button_checked_rounded
-                  : Icons.radio_button_unchecked_rounded,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: SCard(
+              onTap: _saving
+                  ? null
+                  : () => setState(() => _selectedId = o.uniqueId),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+              borderColor:
+                  _selectedId == o.uniqueId ? SupervisorTheme.accent : null,
               color: _selectedId == o.uniqueId
-                  ? SupervisorTheme.accent
-                  : SupervisorTheme.mutedText,
-            ),
-            title: Text(
-              o.label,
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: SupervisorTheme.strongText,
+                  ? SupervisorTheme.accentSoft
+                  : null,
+              child: Row(
+                children: [
+                  Icon(
+                    _selectedId == o.uniqueId
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    color: _selectedId == o.uniqueId
+                        ? SupervisorTheme.accent
+                        : SupervisorTheme.mutedText,
+                  ),
+                  const SizedBox(width: 12),
+                  const Icon(Icons.local_shipping_outlined,
+                      color: SupervisorTheme.mutedText),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(o.label,
+                        style: SupervisorText.label.copyWith(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                  ),
+                ],
               ),
             ),
           ),

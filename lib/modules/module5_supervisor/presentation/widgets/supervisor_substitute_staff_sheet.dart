@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/core/ui/app_flash.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// "Substitute staff" — pick an existing staff template under the
 /// supervisor's hierarchy and apply it onto [assignmentId]. The repository
@@ -13,10 +14,8 @@ class SupervisorSubstituteStaffSheet extends StatefulWidget {
   final String assignmentId;
 
   static Future<bool?> show(BuildContext context, {required String assignmentId}) {
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    return SSheet.show<bool>(
+      context,
       builder: (_) => SupervisorSubstituteStaffSheet(assignmentId: assignmentId),
     );
   }
@@ -37,6 +36,7 @@ class _SupervisorSubstituteStaffSheetState
 
   List<SupervisorTeam> _templates = const [];
   String? _selectedId;
+  String _query = '';
 
   @override
   void initState() {
@@ -63,7 +63,7 @@ class _SupervisorSubstituteStaffSheetState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = e.toString();
+        _loadError = friendlyError(e, fallback: 'Could not load teams.');
         _loading = false;
       });
     }
@@ -86,11 +86,13 @@ class _SupervisorSubstituteStaffSheetState
         team: selected,
       );
       if (!mounted) return;
+      AppFlash.success(context, 'Substitute crew applied to this trip.');
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _applyError = e.toString();
+        _applyError =
+            friendlyError(e, fallback: 'Could not apply the substitute crew.');
         _applying = false;
       });
     }
@@ -98,150 +100,146 @@ class _SupervisorSubstituteStaffSheetState
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+    return SSheet(
+      title: 'Substitute staff',
+      subtitle: 'Pick a team under your hierarchy for this trip.',
+      actions: SPrimaryButton(
+        label: 'Apply team',
+        icon: Icons.swap_horiz_rounded,
+        expand: true,
+        busy: _applying,
+        onPressed: (_selectedId != null && !_applying) ? _apply : null,
       ),
-      decoration: const BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 12),
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: SupervisorTheme.hairline,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: Text(
-                'Substitute staff',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: SupervisorTheme.strongText,
-                ),
-              ),
-            ),
-            Flexible(child: _body()),
-          ],
-        ),
-      ),
+      child: _body(),
     );
   }
 
   Widget _body() {
-    if (_loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 40),
-        child: Center(
-          child: CircularProgressIndicator(color: SupervisorTheme.accent),
-        ),
-      );
-    }
+    if (_loading) return const SLoading(padding: EdgeInsets.all(24));
     if (_loadError != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_loadError!,
-                style: const TextStyle(color: SupervisorTheme.mutedText)),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _load,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SupervisorTheme.accent,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
+      return SBanner(
+        message: _loadError!,
+        tone: SupervisorTone.problem,
+        actionLabel: 'Retry',
+        onAction: _load,
       );
     }
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        16 + MediaQuery.viewPaddingOf(context).bottom,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Staff templates available under your hierarchy:',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: SupervisorTheme.mutedText,
-            ),
+    if (_templates.isEmpty) {
+      return const SEmpty(
+        icon: Icons.groups_outlined,
+        title: 'No teams available',
+        message: 'Create a team under Manage → Teams first.',
+      );
+    }
+    final q = _query.trim().toLowerCase();
+    final shown = q.isEmpty
+        ? _templates
+        : _templates
+            .where((t) => '${t.label} ${t.driverName} ${t.operatorName}'
+                .toLowerCase()
+                .contains(q))
+            .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_templates.length > 5) ...[
+          SSearchField(
+            hint: 'Search team, driver or operator',
+            onChanged: (v) => setState(() => _query = v),
           ),
           const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            value: _selectedId,
-            isExpanded: true,
-            style: SupervisorTheme.inputTextStyle,
-            dropdownColor: SupervisorTheme.surface,
-            decoration: SupervisorTheme.inputDecoration('Staff template'),
-            items: _templates
-                .map((t) => DropdownMenuItem(
-                      value: t.uniqueId,
-                      child: Text(t.label, overflow: TextOverflow.ellipsis),
-                    ))
-                .toList(),
-            onChanged: (v) => setState(() => _selectedId = v),
+        ],
+        for (final t in shown)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _TeamOption(
+              team: t,
+              selected: _selectedId == t.uniqueId,
+              onTap: _applying
+                  ? null
+                  : () => setState(() => _selectedId = t.uniqueId),
+            ),
           ),
-          if (_applyError != null) ...[
-            const SizedBox(height: 10),
-            Text(_applyError!,
-                style: const TextStyle(color: SupervisorTheme.danger)),
-          ],
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _applying
-                      ? null
-                      : () => Navigator.of(context).pop(false),
-                  child: const Text('Cancel'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: (_selectedId != null && !_applying) ? _apply : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: SupervisorTheme.accent,
-                    foregroundColor: Colors.white,
+        if (shown.isEmpty)
+          const SEmpty(
+              icon: Icons.search_off_rounded, title: 'No teams match'),
+        if (_applyError != null) ...[
+          const SizedBox(height: 6),
+          SBanner(message: _applyError!, tone: SupervisorTone.problem),
+        ],
+      ],
+    );
+  }
+}
+
+class _TeamOption extends StatelessWidget {
+  const _TeamOption({
+    required this.team,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final SupervisorTeam team;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget person(IconData icon, String role, String name) => Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(children: [
+            Icon(icon, size: 18, color: SupervisorTheme.mutedText),
+            const SizedBox(width: 6),
+            Text('$role ', style: SupervisorText.caption),
+            Expanded(
+              child: Text(name.isEmpty ? 'Not set' : name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: SupervisorText.label),
+            ),
+          ]),
+        );
+    return SCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(12),
+      borderColor: selected ? SupervisorTheme.accent : null,
+      color: selected ? SupervisorTheme.accentSoft : null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            selected
+                ? Icons.radio_button_checked_rounded
+                : Icons.radio_button_unchecked_rounded,
+            color: selected ? SupervisorTheme.accent : SupervisorTheme.mutedText,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(team.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: SupervisorText.label.copyWith(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
-                  child: _applying
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Apply'),
-                ),
-              ),
-            ],
+                  if (team.approvalStatus.trim().isNotEmpty)
+                    SStatusPill(team.approvalStatus),
+                ]),
+                person(Icons.drive_eta_rounded, 'Driver', team.driverName),
+                person(Icons.engineering_rounded, 'Operator', team.operatorName),
+                if (team.extraCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text('+${team.extraCount} extra operator'
+                        '${team.extraCount == 1 ? '' : 's'}',
+                        style: SupervisorText.caption),
+                  ),
+              ],
+            ),
           ),
         ],
       ),

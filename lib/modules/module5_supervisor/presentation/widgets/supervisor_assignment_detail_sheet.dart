@@ -1,254 +1,431 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/logic/supervisor_bloc.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_trip_map_screen.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_crew_detail_sheet.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_trip_actions_sheet.dart';
 
 enum _StopTone { collected, current, deferred, pending }
 
-/// Bottom sheet showing the full detail of a single assignment: a compact
-/// identity/progress header, then an Amazon-delivery-style vertical stop
-/// timeline (bin collection points + households, merged in route order).
-class SupervisorAssignmentDetailSheet extends StatelessWidget {
-  const SupervisorAssignmentDetailSheet({super.key, required this.assignment});
+enum _Tab { overview, route, timeline }
+
+/// Full detail of one trip as a tall sheet:
+///   header — area, trip code, real status colour, waste type, progress ring
+///   Overview / Route / Timeline
+///     Overview: crew (call buttons), vehicle, times, outcome, waste,
+///               substitute crew, breakdown + replacement, verification,
+///               remarks
+///     Route:    stop timeline in the driver's state colours, reasons,
+///               customer-home notes, proof photos (full-screen viewer)
+///     Timeline: trip events
+///   sticky bar — Track vehicle + Trip actions while the trip is open.
+class SupervisorAssignmentDetailSheet extends StatefulWidget {
+  const SupervisorAssignmentDetailSheet({
+    super.key,
+    required this.assignment,
+    this.onChanged,
+  });
 
   final SupervisorAssignment assignment;
 
+  /// Called after Trip actions changed something; defaults to refreshing the
+  /// surrounding [SupervisorBloc] when there is one.
+  final VoidCallback? onChanged;
+
   static Future<void> show(
     BuildContext context,
-    SupervisorAssignment assignment,
-  ) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => SupervisorAssignmentDetailSheet(assignment: assignment),
+    SupervisorAssignment assignment, {
+    VoidCallback? onChanged,
+  }) {
+    SupervisorBloc? bloc;
+    try {
+      bloc = context.read<SupervisorBloc>();
+    } catch (_) {
+      bloc = null; // pushed screens without the shell's bloc
+    }
+    return SSheet.show<void>(
+      context,
+      builder: (_) => SupervisorAssignmentDetailSheet(
+        assignment: assignment,
+        onChanged: onChanged ??
+            (bloc == null
+                ? null
+                : () => bloc!.add(const SupervisorRefreshRequested())),
+      ),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
-    final stops = assignment.stops;
-    final collectedCount = stops.where((s) => s.isCollected).length;
+  State<SupervisorAssignmentDetailSheet> createState() =>
+      _SupervisorAssignmentDetailSheetState();
+}
 
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+class _SupervisorAssignmentDetailSheetState
+    extends State<SupervisorAssignmentDetailSheet> {
+  _Tab _tab = _Tab.overview;
+
+  SupervisorAssignment get assignment => widget.assignment;
+
+  void _track() {
+    final a = assignment;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SupervisorTripMapScreen(
+          assignmentId: a.uniqueId,
+          title: a.areaName,
+          driverName: a.driverName,
+          vehicleNo: a.vehicleNo,
+          tripDate: a.tripDate,
+        ),
       ),
-      decoration: const BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 12),
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: SupervisorTheme.hairline,
-                borderRadius: BorderRadius.circular(2),
-              ),
+    );
+  }
+
+  Future<void> _actions() async {
+    final changed = await SupervisorTripActionsSheet.show(context,
+        assignmentId: assignment.uniqueId, assignment: assignment);
+    if (changed == true) {
+      widget.onChanged?.call();
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = assignment;
+    final stops = a.stops;
+    final collected = stops.where((s) => s.isCollected).length;
+    return SSheet(
+      title: a.areaName.trim().isEmpty ? 'Trip' : a.areaName,
+      subtitle: [
+        if (a.tripCode.trim().isNotEmpty) a.tripCode,
+        if (a.tripDate != null) DateFormat('EEE, d MMM').format(a.tripDate!),
+        if (a.tripCount > 1) 'Trip ${a.tripCount}',
+      ].join(' · '),
+      maxHeightFactor: 0.92,
+      headerTrailing: stops.isEmpty
+          ? null
+          : SProgressRing(
+              value: collected / stops.length,
+              label: '$collected/${stops.length}',
+              size: 56,
+              color: collected >= stops.length
+                  ? SupervisorTheme.success
+                  : SupervisorTheme.info,
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-            child: _header(context, stops, collectedCount),
+      actions: a.isRemaining
+          ? Row(
+              children: [
+                Expanded(
+                  child: SSecondaryButton(
+                    label: 'Trip actions',
+                    icon: Icons.tune_rounded,
+                    expand: true,
+                    onPressed: _actions,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SPrimaryButton(
+                    label: 'Track vehicle',
+                    icon: Icons.my_location_rounded,
+                    expand: true,
+                    onPressed: _track,
+                  ),
+                ),
+              ],
+            )
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              SStatusPill(a.statusLabel),
+              if (a.wasteTypeName.isNotEmpty)
+                SPill(
+                  label: a.wasteTypeName,
+                  color: SupervisorTheme.mutedText,
+                  soft: SupervisorTheme.surfaceMuted,
+                ),
+              if (a.staffSource == 'alternative')
+                const SPill(
+                  label: 'Substitute crew',
+                  icon: Icons.swap_horiz_rounded,
+                  color: SupervisorTheme.accent,
+                  soft: SupervisorTheme.accentSoft,
+                ),
+            ],
           ),
           const SizedBox(height: 14),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _crewRow(),
-                  const SizedBox(height: 12),
-                  _row(
-                      Icons.event,
-                      'Service date',
-                      assignment.tripDate == null
-                          ? 'Unavailable'
-                          : DateFormat('d MMM yyyy')
-                              .format(assignment.tripDate!)),
-                  _row(
-                      Icons.schedule,
-                      'Scheduled',
-                      assignment.scheduledTime.isEmpty
-                          ? 'Not recorded'
-                          : assignment.scheduledTime),
-                  _row(
-                      Icons.play_circle_outline,
-                      'Started',
-                      assignment.actualStartAt == null
-                          ? (assignment.actualStartTime.isEmpty
-                              ? 'Not recorded'
-                              : assignment.actualStartTime)
-                          : DateFormat('d MMM, HH:mm')
-                              .format(assignment.actualStartAt!.toLocal())),
-                  _row(
-                      Icons.stop_circle_outlined,
-                      'Ended',
-                      assignment.actualEndAt == null
-                          ? (assignment.actualEndTime.isEmpty
-                              ? 'Not recorded'
-                              : assignment.actualEndTime)
-                          : DateFormat('d MMM, HH:mm')
-                              .format(assignment.actualEndAt!.toLocal())),
-                  if (assignment.totalTripTimeSeconds != null)
-                    _row(Icons.timer_outlined, 'Trip duration',
-                        '${assignment.totalTripTimeSeconds! ~/ 3600}h ${(assignment.totalTripTimeSeconds! ~/ 60) % 60}m'),
-                  _row(Icons.route_outlined, 'Collection outcome',
-                      '${assignment.collectedCount} collected · ${assignment.unavailableCount} unavailable / missed · ${assignment.unresolvedCount} unresolved'),
-                  _row(Icons.scale_outlined, 'Recorded waste',
-                      '${assignment.totalCollectedWeightKg.toStringAsFixed(1)} kg'),
-                  if (assignment.staffSource == 'alternative')
-                    _row(Icons.people_outline, 'Staff',
-                        'Substitute crew assigned'),
-                  if (!assignment.isRemaining ||
-                      assignment.tripLogSummary.isNotEmpty)
-                    _row(
-                        Icons.fact_check_outlined,
-                        'Collection log',
-                        assignment.tripLogSummary.isEmpty
-                            ? 'No collection log recorded'
-                            : assignment.tripLogSummary['status']?.toString() ??
-                                'Unverified'),
-                  if (assignment.tripLogSummary['verified_at'] != null)
-                    _row(Icons.verified_outlined, 'Verified',
-                        '${assignment.tripLogSummary['verified_by'] ?? ''} · ${_eventTime(assignment.tripLogSummary['verified_at'])}'),
-                  if (assignment.breakdownInfo.isNotEmpty) ...[
-                    _row(Icons.car_repair, 'Vehicle breakdown',
-                        '${assignment.breakdownInfo['breakdown_reason'] ?? ''} · ${assignment.breakdownInfo['approval_status'] ?? ''}'),
-                    if (assignment.breakdownInfo['replacement_vehicle_no'] !=
-                        null)
-                      _row(
-                          Icons.local_shipping_outlined,
-                          'Replacement vehicle',
-                          assignment.breakdownInfo['replacement_vehicle_no']
-                              .toString()),
-                  ],
-                  for (final event in assignment.tripEvents)
-                    _row(
-                        Icons.history,
-                        event['label']?.toString() ?? 'Trip event',
-                        [
-                          if (event['at'] != null) _eventTime(event['at']),
-                          event['actor'],
-                          event['detail'],
-                          if (event['related_trip_id'] != null)
-                            'Related trip: ${event['related_trip_id']}'
-                        ]
-                            .where((v) => v != null && v.toString().isNotEmpty)
-                            .join(' · ')),
-                  const SizedBox(height: 16),
-                  if (assignment.remarks.isNotEmpty) ...[
-                    _row(Icons.notes_rounded, 'Remarks', assignment.remarks),
-                    const SizedBox(height: 8),
-                  ],
-                  const SizedBox(height: 4),
-                  Text(
-                    'Route',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: SupervisorTheme.strongText,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (stops.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        'No stops recorded for this trip yet.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: SupervisorTheme.mutedText,
-                        ),
-                      ),
-                    )
-                  else
-                    _StopTimeline(stops: stops),
-                  const SizedBox(height: 8),
-                ],
-              ),
-            ),
+          SSegmented<_Tab>(
+            selected: _tab,
+            onChanged: (t) => setState(() => _tab = t),
+            segments: [
+              const SSegment(_Tab.overview, 'Overview'),
+              SSegment(_Tab.route, 'Route', count: stops.length),
+              SSegment(_Tab.timeline, 'Timeline',
+                  count: a.tripEvents.length),
+            ],
           ),
-          SizedBox(height: 16 + MediaQuery.viewPaddingOf(context).bottom),
+          const SizedBox(height: 14),
+          switch (_tab) {
+            _Tab.overview => _overview(),
+            _Tab.route => stops.isEmpty
+                ? const SEmpty(
+                    icon: Icons.route_outlined,
+                    title: 'No stops recorded for this trip yet')
+                : _StopTimeline(stops: stops),
+            _Tab.timeline => _timeline(),
+          },
         ],
       ),
     );
   }
 
-  Widget _header(
-      BuildContext context, List<SupervisorStop> stops, int collectedCount) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _overview() {
+    final a = assignment;
+    final crew = a.crew;
+    final members = crew == null
+        ? const []
+        : [if (crew.driver != null) crew.driver!, ...crew.operators];
+    final secs = a.totalTripTimeSeconds;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
+        const SSectionHeader(title: 'Crew & vehicle'),
+        SCard(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                assignment.areaName,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: SupervisorTheme.strongText,
-                  decoration: TextDecoration.none,
+              if (members.isNotEmpty)
+                for (final (i, m) in members.indexed) ...[
+                  if (i > 0)
+                    const Divider(height: 1, color: SupervisorTheme.hairline),
+                  CrewMemberRow(member: m, dense: true),
+                ]
+              else ...[
+                SKeyValueRow(
+                    icon: Icons.drive_eta_rounded,
+                    label: 'Driver',
+                    value: a.driverName.isEmpty ? 'Not assigned' : a.driverName),
+                if (a.operatorName.isNotEmpty)
+                  SKeyValueRow(
+                      icon: Icons.engineering_rounded,
+                      label: 'Operator',
+                      value: a.operatorName),
+              ],
+              if (a.vehicleNo.isNotEmpty) ...[
+                const Divider(height: 1, color: SupervisorTheme.hairline),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.local_shipping_outlined,
+                          size: 20, color: SupervisorTheme.mutedText),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                          child: Text('Vehicle', style: SupervisorText.body)),
+                      SPlateChip(a.vehicleNo),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                assignment.tripCode,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: SupervisorTheme.mutedText,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  _badge(assignment.statusLabel, SupervisorTheme.info),
-                  if (assignment.wasteTypeName.isNotEmpty)
-                    _badge(assignment.wasteTypeName, SupervisorTheme.mutedText),
-                ],
-              ),
+              ],
             ],
           ),
         ),
-        const SizedBox(width: 10),
-        if (assignment.isRemaining)
-          IconButton(
-            tooltip: 'View on map',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SupervisorTripMapScreen(
-                    assignmentId: assignment.uniqueId,
-                    title: assignment.areaName,
-                    driverName: assignment.driverName,
-                    vehicleNo: assignment.vehicleNo,
-                    tripDate: assignment.tripDate,
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(
-              Icons.map_outlined,
-              color: SupervisorTheme.accent,
-            ),
+        const SizedBox(height: 18),
+        const SSectionHeader(title: 'Times'),
+        SCard(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+          child: Column(children: [
+            SKeyValueRow(
+                icon: Icons.event_outlined,
+                label: 'Service date',
+                value: a.tripDate == null
+                    ? 'Unavailable'
+                    : DateFormat('d MMM yyyy').format(a.tripDate!)),
+            SKeyValueRow(
+                icon: Icons.schedule_rounded,
+                label: 'Scheduled',
+                value: a.scheduledTime.isEmpty ? 'Not recorded' : _hhmm(a.scheduledTime)),
+            SKeyValueRow(
+                icon: Icons.play_circle_outline_rounded,
+                label: 'Started',
+                value: a.actualStartAt == null
+                    ? (a.actualStartTime.isEmpty
+                        ? 'Not yet'
+                        : _hhmm(a.actualStartTime))
+                    : DateFormat('d MMM, HH:mm')
+                        .format(a.actualStartAt!.toLocal())),
+            SKeyValueRow(
+                icon: Icons.stop_circle_outlined,
+                label: 'Ended',
+                value: a.actualEndAt == null
+                    ? (a.actualEndTime.isEmpty ? 'Not yet' : _hhmm(a.actualEndTime))
+                    : DateFormat('d MMM, HH:mm')
+                        .format(a.actualEndAt!.toLocal())),
+            if (secs != null)
+              SKeyValueRow(
+                  icon: Icons.timer_outlined,
+                  label: 'Duration',
+                  value: '${secs ~/ 3600}h ${(secs ~/ 60) % 60}m'),
+          ]),
+        ),
+        const SizedBox(height: 18),
+        const SSectionHeader(title: 'Outcome'),
+        SStatRow(children: [
+          SStatTile(
+              value: '${a.collectedCount}',
+              label: 'Collected',
+              color: SupervisorTheme.success),
+          SStatTile(
+              value: '${a.unavailableCount}',
+              label: 'Missed',
+              color: a.unavailableCount > 0
+                  ? SupervisorTheme.danger
+                  : SupervisorTheme.neutral),
+          SStatTile(
+              value: '${a.unresolvedCount}',
+              label: 'Unresolved',
+              color: a.unresolvedCount > 0
+                  ? SupervisorTheme.warning
+                  : SupervisorTheme.neutral),
+          SStatTile(
+              value: a.totalCollectedWeightKg.toStringAsFixed(
+                  a.totalCollectedWeightKg >= 100 ? 0 : 1),
+              label: 'kg',
+              color: SupervisorTheme.strongText),
+        ]),
+        if (a.breakdownInfo.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const SSectionHeader(title: 'Vehicle breakdown'),
+          SBanner(
+            tone: (a.breakdownInfo['approval_status']?.toString().toUpperCase() ==
+                    'PENDING')
+                ? SupervisorTone.problem
+                : SupervisorTone.neutral,
+            icon: Icons.car_crash_outlined,
+            title: _orDash(a.breakdownInfo['breakdown_reason']),
+            message: [
+              'Status: ${_orDash(a.breakdownInfo['approval_status'])}',
+              if (a.breakdownInfo['replacement_vehicle_no'] != null)
+                'Replacement: ${a.breakdownInfo['replacement_vehicle_no']}',
+            ].join(' · '),
           ),
-        if (stops.isNotEmpty) _progressRing(collectedCount, stops.length),
+        ],
+        if (!a.isRemaining || a.tripLogSummary.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const SSectionHeader(title: 'Collection log'),
+          SCard(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+            child: Column(children: [
+              SKeyValueRow(
+                  icon: Icons.fact_check_outlined,
+                  label: 'Log',
+                  value: a.tripLogSummary.isEmpty
+                      ? 'No collection log recorded'
+                      : a.tripLogSummary['status']?.toString() ?? 'Unverified'),
+              if (a.tripLogSummary['verified_at'] != null)
+                SKeyValueRow(
+                    icon: Icons.verified_outlined,
+                    label: 'Verified',
+                    value:
+                        '${a.tripLogSummary['verified_by'] ?? ''} · ${_eventTime(a.tripLogSummary['verified_at'])}'),
+            ]),
+          ),
+        ],
+        if (a.remarks.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const SSectionHeader(title: 'Remarks'),
+          SCard(child: Text(a.remarks, style: SupervisorText.body)),
+        ],
       ],
     );
+  }
+
+  Widget _timeline() {
+    final events = assignment.tripEvents;
+    if (events.isEmpty) {
+      return const SEmpty(
+          icon: Icons.history_rounded, title: 'No trip events yet');
+    }
+    return Column(
+      children: [
+        for (final (i, event) in events.indexed)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Column(children: [
+                  Container(
+                    width: 14,
+                    height: 14,
+                    margin: const EdgeInsets.only(top: 3),
+                    decoration: BoxDecoration(
+                      color: i == events.length - 1
+                          ? SupervisorTheme.accent
+                          : SupervisorTheme.surface,
+                      shape: BoxShape.circle,
+                      border:
+                          Border.all(color: SupervisorTheme.accent, width: 2),
+                    ),
+                  ),
+                  if (i < events.length - 1)
+                    Expanded(
+                      child: Container(
+                          width: 2,
+                          margin: const EdgeInsets.symmetric(vertical: 2),
+                          color: SupervisorTheme.hairline),
+                    ),
+                ]),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(event['label']?.toString() ?? 'Trip event',
+                            style: SupervisorText.label.copyWith(
+                                fontSize: 15, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            if (event['at'] != null) _eventTime(event['at']),
+                            event['actor'],
+                            event['detail'],
+                            if (event['related_trip_id'] != null)
+                              'Related trip: ${event['related_trip_id']}'
+                          ]
+                              .where((v) =>
+                                  v != null && v.toString().isNotEmpty)
+                              .join(' · '),
+                          style: SupervisorText.caption.copyWith(fontSize: 14),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  static String _hhmm(String t) => t.length > 5 ? t.substring(0, 5) : t;
+
+  static String _orDash(dynamic v) {
+    final t = v?.toString().trim() ?? '';
+    return t.isEmpty ? '—' : t;
   }
 
   String _eventTime(dynamic value) {
@@ -256,126 +433,6 @@ class SupervisorAssignmentDetailSheet extends StatelessWidget {
     return date == null
         ? 'Time not recorded'
         : DateFormat('d MMM, HH:mm').format(date.toLocal());
-  }
-
-  Widget _badge(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  Widget _progressRing(int done, int total) {
-    final ratio = total == 0 ? 0.0 : done / total;
-    return SizedBox(
-      width: 56,
-      height: 56,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          SizedBox(
-            width: 56,
-            height: 56,
-            child: CircularProgressIndicator(
-              value: ratio,
-              strokeWidth: 5,
-              backgroundColor: SupervisorTheme.hairline.withValues(alpha: 0.35),
-              valueColor: AlwaysStoppedAnimation<Color>(
-                ratio >= 1.0 ? SupervisorTheme.success : SupervisorTheme.accent,
-              ),
-            ),
-          ),
-          Text(
-            '$done/$total',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: SupervisorTheme.strongText,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Condensed identity row — driver, operator, vehicle — replacing three
-  /// separate spec rows with one compact line of chips.
-  Widget _crewRow() {
-    final chips = <Widget>[
-      if (assignment.driverName.isNotEmpty)
-        _crewChip(Icons.drive_eta_rounded, assignment.driverName),
-      if (assignment.operatorName.isNotEmpty)
-        _crewChip(Icons.engineering_rounded, assignment.operatorName),
-      if (assignment.vehicleNo.isNotEmpty)
-        _crewChip(Icons.local_shipping_outlined, assignment.vehicleNo),
-      if (assignment.scheduledTime.isNotEmpty)
-        _crewChip(Icons.schedule_rounded, assignment.scheduledTime),
-    ];
-    if (chips.isEmpty) return const SizedBox.shrink();
-    return Wrap(spacing: 14, runSpacing: 8, children: chips);
-  }
-
-  Widget _crewChip(IconData icon, String label) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 15, color: SupervisorTheme.mutedText),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: SupervisorTheme.strongText,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _row(IconData icon, String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 16, color: SupervisorTheme.mutedText),
-          const SizedBox(width: 10),
-          SizedBox(
-            width: 90,
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: SupervisorTheme.mutedText,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: SupervisorTheme.strongText,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -440,7 +497,7 @@ class _StopTile extends StatelessWidget {
             ? SupervisorTheme.danger
             : SupervisorTheme.warning;
       case _StopTone.pending:
-        return SupervisorTheme.hairline;
+        return SupervisorTheme.inputLine;
     }
   }
 
@@ -485,14 +542,14 @@ class _StopTile extends StatelessWidget {
                         stop.isHousehold
                             ? Icons.home_work_outlined
                             : Icons.delete_outline_rounded,
-                        size: 13,
+                        size: 16,
                         color: SupervisorTheme.mutedText,
                       ),
                       const SizedBox(width: 5),
                       Text(
                         'Stop ${stop.sequence}',
                         style: const TextStyle(
-                          fontSize: 11,
+                          fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: SupervisorTheme.mutedText,
                         ),
@@ -503,8 +560,8 @@ class _StopTile extends StatelessWidget {
                   Text(
                     stop.name,
                     style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
                       color: SupervisorTheme.strongText,
                     ),
                   ),
@@ -513,7 +570,7 @@ class _StopTile extends StatelessWidget {
                     Text(
                       stop.subtitle!,
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         color: SupervisorTheme.mutedText,
                       ),
                     ),
@@ -598,9 +655,9 @@ class _StopTile extends StatelessWidget {
     final line = Text(
       text,
       style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-        color: _toneColor,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        color: tone == _StopTone.pending ? SupervisorTheme.mutedText : _toneColor,
       ),
     );
     final availableAt = stop.customerAvailableAt;
@@ -619,7 +676,7 @@ class _StopTile extends StatelessWidget {
           ' • ${_formatTime(availableAt.toLocal())}'
           '${note.isEmpty ? '' : ' • "$note"'}',
           style: TextStyle(
-              fontSize: 12, fontWeight: FontWeight.w700, color: color),
+              fontSize: 13, fontWeight: FontWeight.w600, color: color),
         ),
       ],
     );
@@ -639,14 +696,14 @@ class _StopTile extends StatelessWidget {
       return Row(
         children: [
           const Icon(Icons.image_not_supported_outlined,
-              size: 14, color: SupervisorTheme.mutedText),
+              size: 16, color: SupervisorTheme.mutedText),
           const SizedBox(width: 6),
           Text(
             stop.isHousehold
                 ? 'No photo for this stop'
                 : 'Captured image not available',
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: 13,
               fontStyle: FontStyle.italic,
               color: SupervisorTheme.mutedText,
             ),
@@ -660,8 +717,8 @@ class _StopTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         child: Image.network(
           url,
-          width: 64,
-          height: 64,
+          width: 72,
+          height: 72,
           fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => Container(
             width: 64,
@@ -711,9 +768,11 @@ class _StopTile extends StatelessWidget {
               ),
             ),
             Positioned(
-              top: 40,
-              right: 16,
+              top: MediaQuery.paddingOf(dialogContext).top + 8,
+              right: 8,
               child: IconButton(
+                tooltip: 'Close',
+                iconSize: 28,
                 icon: const Icon(Icons.close_rounded, color: Colors.white),
                 onPressed: () => Navigator.of(dialogContext).pop(),
               ),

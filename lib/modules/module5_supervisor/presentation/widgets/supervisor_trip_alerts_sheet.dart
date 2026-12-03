@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
 
+import 'package:iwms_private_app/core/ui/app_flash.dart';
+import 'package:iwms_private_app/data/repositories/trip_retrip_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_breakdowns_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_delay_review_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_retrip_requests_screen.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_retrip_review_screen.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_change_vehicle_sheet.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_photo_viewer.dart';
 
-/// Bottom sheet listing every alert on one trip, "Grouped list" layout
-/// (sheet 1 in the trip-card variants artifact): "Needs your action" rows
-/// carry their own button, and all customers waiting collapse into one
-/// expandable row with a scrollable list.
+/// Every alert on one trip, grouped: "Needs your action" rows carry their own
+/// button; "For your info" rows (customers waiting collapse into one
+/// expandable list) follow.
 class SupervisorTripAlertsSheet extends StatelessWidget {
   const SupervisorTripAlertsSheet._({
     required this.title,
     required this.subtitle,
     required this.alerts,
+    this.assignmentId,
+    this.vehicleNo,
     this.onOpenTrip,
     this.onTripActions,
     this.onChanged,
@@ -24,6 +29,12 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
   final String title;
   final String subtitle;
   final List<SupervisorTripAlert> alerts;
+
+  /// The trip, so "Decide" can open that trip's own Re-trip request.
+  final String? assignmentId;
+
+  /// Current vehicle, shown in the Change vehicle sheet.
+  final String? vehicleNo;
   final VoidCallback? onOpenTrip;
   final VoidCallback? onTripActions;
 
@@ -36,22 +47,20 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
     required String title,
     required String subtitle,
     required List<SupervisorTripAlert> alerts,
+    String? assignmentId,
+    String? vehicleNo,
     VoidCallback? onOpenTrip,
     VoidCallback? onTripActions,
     VoidCallback? onChanged,
   }) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: _surface,
-      constraints:
-          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .88),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    return SSheet.show<void>(
+      context,
       builder: (_) => SupervisorTripAlertsSheet._(
         title: title,
         subtitle: subtitle,
         alerts: alerts,
+        assignmentId: assignmentId,
+        vehicleNo: vehicleNo,
         onOpenTrip: onOpenTrip,
         onTripActions: onTripActions,
         onChanged: onChanged,
@@ -59,12 +68,29 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
     );
   }
 
-  static const _surface = Color(0xFFFBFAF7);
-  static const _fg = Color(0xFF070707);
-  static const _muted = Color(0xFF63615C);
-  static const _hair = Color(0xFFB7B3AA);
-  static const _line = Color(0xFFE2DFD8);
-  static const _chip = Color(0xFFEDEBE5);
+  static const _fg = SupervisorTheme.strongText;
+  static const _muted = SupervisorTheme.mutedText;
+  static const _line = SupervisorTheme.hairline;
+  static const _chip = SupervisorTheme.surfaceMuted;
+
+  static SupervisorTone _tone(TripAlertSeverity s) => switch (s) {
+        TripAlertSeverity.critical => SupervisorTone.problem,
+        TripAlertSeverity.warning => SupervisorTone.waiting,
+        TripAlertSeverity.info => SupervisorTone.neutral,
+      };
+
+  static IconData _icon(SupervisorTripAlert a) => switch (a.kind) {
+        TripAlertKind.breakdown => Icons.car_crash_outlined,
+        TripAlertKind.vehicleBlocked => Icons.no_crash_outlined,
+        TripAlertKind.retrip => Icons.replay_rounded,
+        TripAlertKind.rejected => Icons.block_rounded,
+        TripAlertKind.noDriver => Icons.person_off_outlined,
+        TripAlertKind.noVehicle => Icons.local_shipping_outlined,
+        TripAlertKind.startOverdue => Icons.alarm_rounded,
+        TripAlertKind.delay => Icons.schedule_rounded,
+        TripAlertKind.customersWaiting => Icons.groups_rounded,
+        TripAlertKind.awaitingClosure => Icons.pending_actions_rounded,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -74,83 +100,28 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
         alerts.where((a) => a.severity == TripAlertSeverity.info).toList();
     final infoCount = info.fold<int>(0, (n, a) => n + a.count);
     final total = alerts.fold<int>(0, (n, a) => n + a.count);
-    return SafeArea(
+    return SSheet(
+      title: '$title · $total ${total == 1 ? 'alert' : 'alerts'}',
+      subtitle: subtitle,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.fromLTRB(0, 12, 0, 6),
-              decoration: BoxDecoration(
-                  color: _hair, borderRadius: BorderRadius.circular(2)),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-            child: Row(children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('$title · $total ${total == 1 ? 'alert' : 'alerts'}',
-                        style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: _fg)),
-                    Text(subtitle,
-                        style: const TextStyle(fontSize: 12, color: _muted)),
-                  ],
-                ),
-              ),
-              SizedBox.square(
-                dimension: 44,
-                child: IconButton(
-                  tooltip: 'Close alerts',
-                  onPressed: () => Navigator.of(context).pop(),
-                  style: IconButton.styleFrom(
-                    backgroundColor: _chip,
-                    foregroundColor: _fg,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
-              ),
-            ]),
-          ),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
-              children: [
-                if (action.isNotEmpty) ...[
-                  _section('Needs your action · ${action.length}'),
-                  for (final a in action) _actionRow(context, a),
-                ],
-                if (info.isNotEmpty) ...[
-                  _section('For your info · $infoCount'),
-                  for (final a in info)
-                    a.waitingStops.isNotEmpty
-                        ? _WaitingCustomers(alert: a)
-                        : _infoRow(a),
-                ],
-              ],
-            ),
-          ),
+          if (action.isNotEmpty) ...[
+            SSectionHeader(title: 'Needs your action', count: action.length),
+            for (final a in action) _actionRow(context, a),
+          ],
+          if (info.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SSectionHeader(title: 'For your info', count: infoCount),
+            for (final a in info)
+              a.waitingStops.isNotEmpty
+                  ? _WaitingCustomers(alert: a)
+                  : _infoRow(a),
+          ],
         ],
       ),
     );
   }
-
-  Widget _section(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(0, 14, 0, 4),
-        child: Text(text,
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w700, color: _muted)),
-      );
 
   ({String label, VoidCallback onPressed})? _action(
       BuildContext context, SupervisorTripAlert alert) {
@@ -164,6 +135,34 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
     Future<void> open(Widget screen) async {
       await navigator.push(MaterialPageRoute(builder: (_) => screen));
       onChanged?.call();
+    }
+
+    /// Opens THIS trip's pending Re-trip request; the full list if it can't
+    /// be matched.
+    Future<void> decideRetrip() async {
+      final id = assignmentId;
+      if (id != null && id.isNotEmpty) {
+        try {
+          final pending =
+              await TripRetripRepository().fetchRequests(status: 'Pending');
+          final match =
+              pending.where((r) => r.assignmentUniqueId == id).firstOrNull;
+          final hostContext = navigator.context;
+          if (match != null && hostContext.mounted) {
+            final decided =
+                await SupervisorRetripReviewScreen.push(hostContext, match);
+            if (decided == true) onChanged?.call();
+            return;
+          }
+        } catch (e) {
+          final hostContext = navigator.context;
+          if (hostContext.mounted) {
+            AppFlash.error(hostContext,
+                friendlyError(e, fallback: 'Could not open the request.'));
+          }
+        }
+      }
+      await open(const SupervisorRetripRequestsScreen());
     }
 
     switch (kind) {
@@ -183,16 +182,13 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
               navigator.context,
               assignmentId: id,
               tripDate: alert.date,
+              currentVehicleNo: vehicleNo ?? '',
             );
             if (changed == true) onChanged?.call();
           }),
         );
       case TripAlertKind.retrip:
-        return (
-          label: 'Decide',
-          onPressed: () =>
-              then(() => open(const SupervisorRetripRequestsScreen())),
-        );
+        return (label: 'Decide', onPressed: () => then(decideRetrip));
       case TripAlertKind.rejected:
       case TripAlertKind.noDriver:
       case TripAlertKind.noVehicle:
@@ -222,40 +218,31 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
   }
 
   Widget _actionRow(BuildContext context, SupervisorTripAlert a) {
-    final tone = AlertTone.of(a.severity);
+    final tone = _tone(a.severity);
     final action = _action(context, a);
     final tag = [
       a.severity == TripAlertSeverity.critical ? 'Critical' : 'Warning',
       if (a.time != null) a.time!,
     ].join(' · ');
     return _Row(
-      icon: tone.icon,
+      icon: _icon(a),
       tone: tone,
       trailing: action == null
           ? null
-          : FilledButton(
+          : SPrimaryButton(
+              label: action.label,
+              color: tone.color,
               onPressed: action.onPressed,
-              style: FilledButton.styleFrom(
-                backgroundColor: tone.solid,
-                foregroundColor: tone.onSolid,
-                minimumSize: const Size(0, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-                textStyle:
-                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-              ),
-              child: Text(action.label),
             ),
       children: [
         Text(tag,
             style: TextStyle(
-                fontSize: 11, fontWeight: FontWeight.w700, color: tone.ink)),
+                fontSize: 13, fontWeight: FontWeight.w700, color: tone.color)),
         Text(a.title,
             style: const TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w700, color: _fg)),
+                fontSize: 16, fontWeight: FontWeight.w700, color: _fg)),
         if (a.detail.isNotEmpty)
-          Text(a.detail, style: const TextStyle(fontSize: 12, color: _muted)),
+          Text(a.detail, style: const TextStyle(fontSize: 14, color: _muted)),
         if (a.imageUrls.isNotEmpty) ...[
           const SizedBox(height: 8),
           SupervisorPhotoStrip(urls: a.imageUrls),
@@ -265,48 +252,16 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
   }
 
   Widget _infoRow(SupervisorTripAlert a) => _Row(
-        icon: Icons.notifications_rounded,
-        tone: AlertTone.of(TripAlertSeverity.info),
+        icon: _icon(a),
+        tone: SupervisorTone.neutral,
         children: [
           Text(a.title,
               style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w700, color: _fg)),
+                  fontSize: 16, fontWeight: FontWeight.w700, color: _fg)),
           if (a.detail.isNotEmpty)
-            Text(a.detail, style: const TextStyle(fontSize: 12, color: _muted)),
+            Text(a.detail, style: const TextStyle(fontSize: 14, color: _muted)),
         ],
       );
-}
-
-/// Light-surface severity colours shared by the sheet and the home summary.
-class AlertTone {
-  const AlertTone._(this.icon, this.ink, this.soft, this.solid, this.onSolid);
-
-  final IconData icon;
-  final Color ink;
-  final Color soft;
-  final Color solid;
-  final Color onSolid;
-
-  static AlertTone of(TripAlertSeverity severity) => switch (severity) {
-        TripAlertSeverity.critical => const AlertTone._(
-            Icons.error_rounded,
-            Color(0xFFB42323),
-            Color(0xFFFCE8E8),
-            Color(0xFFD83B3B),
-            Colors.white),
-        TripAlertSeverity.warning => const AlertTone._(
-            Icons.warning_rounded,
-            Color(0xFF8B5D00),
-            Color(0xFFFBF0D9),
-            Color(0xFFD99A21),
-            Color(0xFF070707)),
-        TripAlertSeverity.info => const AlertTone._(
-            Icons.notifications_rounded,
-            Color(0xFF63615C),
-            Color(0xFFEDEBE5),
-            Color(0xFF63615C),
-            Colors.white),
-      };
 }
 
 class _Row extends StatelessWidget {
@@ -318,7 +273,7 @@ class _Row extends StatelessWidget {
   });
 
   final IconData icon;
-  final AlertTone tone;
+  final SupervisorTone tone;
   final List<Widget> children;
   final Widget? trailing;
 
@@ -331,7 +286,7 @@ class _Row extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _IconBox(icon: icon, tone: tone),
+            SIconSquare(icon: icon, color: tone.color, soft: tone.soft),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -345,22 +300,6 @@ class _Row extends StatelessWidget {
             ],
           ],
         ),
-      );
-}
-
-class _IconBox extends StatelessWidget {
-  const _IconBox({required this.icon, required this.tone});
-
-  final IconData icon;
-  final AlertTone tone;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-            color: tone.soft, borderRadius: BorderRadius.circular(12)),
-        child: Icon(icon, size: 20, color: tone.ink),
       );
 }
 
@@ -391,7 +330,6 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
     final stops = [...widget.alert.waitingStops]
       ..sort((a, b) => waitMinutes(b).compareTo(waitMinutes(a)));
     final longest = waitMinutes(stops.first);
-    final tone = AlertTone.of(TripAlertSeverity.info);
     return Container(
       decoration: const BoxDecoration(
           border: Border(
@@ -404,7 +342,10 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Row(children: [
-                _IconBox(icon: Icons.groups_rounded, tone: tone),
+                const SIconSquare(
+                    icon: Icons.groups_rounded,
+                    color: SupervisorTheme.neutral,
+                    soft: SupervisorTheme.neutralSoft),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -412,12 +353,12 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
                     children: [
                       Text('Customers waiting (${stops.length})',
                           style: const TextStyle(
-                              fontSize: 14,
+                              fontSize: 16,
                               fontWeight: FontWeight.w700,
                               color: SupervisorTripAlertsSheet._fg)),
                       Text('Longest wait $longest min · pressed “I’m home now”',
                           style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 14,
                               color: SupervisorTripAlertsSheet._muted)),
                     ],
                   ),
@@ -437,7 +378,7 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
                   const BoxConstraints(maxHeight: _rowHeight * _visibleRows),
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                color: const Color(0xFFF4F3EF),
+                color: SupervisorTheme.background,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: SupervisorTripAlertsSheet._line),
               ),
@@ -462,7 +403,7 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
                     const SizedBox(width: 4),
                     Text('Scroll to see all ${stops.length}',
                         style: const TextStyle(
-                            fontSize: 11,
+                            fontSize: 13,
                             color: SupervisorTripAlertsSheet._muted)),
                   ],
                 ),
@@ -486,14 +427,14 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(children: [
         Container(
-          width: 30,
-          height: 30,
+          width: 34,
+          height: 34,
           alignment: Alignment.center,
           decoration: const BoxDecoration(
               color: SupervisorTripAlertsSheet._chip, shape: BoxShape.circle),
           child: Text(initials,
               style: const TextStyle(
-                  fontSize: 11,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: SupervisorTripAlertsSheet._muted)),
         ),
@@ -514,18 +455,18 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        fontSize: 12, color: SupervisorTripAlertsSheet._muted)),
+                        fontSize: 13, color: SupervisorTripAlertsSheet._muted)),
             ],
           ),
         ),
         const SizedBox(width: 8),
         Text('waiting $minutes min',
             style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
                 color: minutes >= 20
-                    ? const Color(0xFF8B5D00)
-                    : const Color(0xFF4E4C47))),
+                    ? SupervisorTheme.warning
+                    : SupervisorTheme.mutedText)),
       ]),
     );
   }
