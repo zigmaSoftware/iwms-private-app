@@ -322,13 +322,14 @@ class AppRouter {
         ),
         GoRoute(
           path: AppRoutePaths.supervisorAssignments,
-          builder: (context, state) => const MainSupervisorTabBar(
-              initialTab: SupervisorNavTab.attendance),
+          // Assignment approvals now live in the Inbox.
+          builder: (context, state) =>
+              const MainSupervisorTabBar(initialTab: SupervisorNavTab.inbox),
         ),
         GoRoute(
           path: AppRoutePaths.supervisorProfile,
           builder: (context, state) =>
-              const MainSupervisorTabBar(initialTab: SupervisorNavTab.profile),
+              const MainSupervisorTabBar(initialTab: SupervisorNavTab.me),
         ),
         GoRoute(
           path: AppRoutePaths.supervisorGrievances,

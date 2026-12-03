@@ -47,8 +47,8 @@ class SupervisorStatusStyle {
 /// One map from any backend status string (trip, stop, re-trip, breakdown,
 /// delay, grievance, attendance, vehicle) to a label and a tone, so the same
 /// word is the same colour on every screen.
-class SupervisorStatus {
-  SupervisorStatus._();
+class SupervisorStatuses {
+  SupervisorStatuses._();
 
   static const Map<String, SupervisorTone> _tones = {
     // done

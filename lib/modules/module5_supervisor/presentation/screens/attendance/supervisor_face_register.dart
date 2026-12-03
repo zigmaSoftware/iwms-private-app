@@ -14,7 +14,7 @@ import 'package:iwms_private_app/core/di.dart';
 import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/repositories/auth_repository.dart';
 import 'package:iwms_private_app/data/repositories/face_config_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// Face enrollment for the supervisor. Captures a front-camera selfie and
 /// uploads it to the shared, role-agnostic enrollment endpoint:
@@ -23,6 +23,10 @@ import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/s
 /// The backend stores it as the reference face against which future
 /// `recognize/` punches are matched. Returns `true` on a successful (or
 /// already-existing) registration.
+///
+/// Flow: live camera with an oval guide → Capture → full-screen preview with
+/// Retake / Use photo → upload. Nothing is sent until the supervisor accepts
+/// the photo.
 class SupervisorFaceRegisterScreen extends StatefulWidget {
   const SupervisorFaceRegisterScreen({
     super.key,
@@ -44,6 +48,9 @@ class _SupervisorFaceRegisterScreenState
   bool _initializing = true;
   bool _busy = false;
   bool _needsSettings = false;
+
+  /// Compressed photo awaiting Retake / Use photo.
+  XFile? _captured;
   String? _error;
   // Face setup as declared by the server. The backend picks its engine in its
   // own .env, so the capture hint and the "is it usable right now" check come
@@ -168,7 +175,7 @@ class _SupervisorFaceRegisterScreenState
     return (token == null || token.isEmpty) ? null : token;
   }
 
-  Future<void> _captureAndRegister() async {
+  Future<void> _capture() async {
     final controller = _controller;
     if (_busy || controller == null || !controller.value.isInitialized) return;
 
@@ -191,7 +198,21 @@ class _SupervisorFaceRegisterScreenState
 
       final shot = await controller.takePicture();
       final image = await _compress(shot);
+      if (mounted) setState(() => _captured = image);
+    } catch (_) {
+      _snack('Could not take the photo. Please try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
+  void _retake() => setState(() => _captured = null);
+
+  Future<void> _upload() async {
+    final image = _captured;
+    if (_busy || image == null) return;
+    setState(() => _busy = true);
+    try {
       final request = http.MultipartRequest(
         'POST',
         Uri.parse('${ApiConfig.attendanceBase}register/'),
@@ -216,7 +237,7 @@ class _SupervisorFaceRegisterScreenState
 
       _snack(_message(body) ?? 'Registration failed. Please try again.');
     } catch (_) {
-      _snack('Registration failed. Please try again.');
+      _snack('Registration failed. Check your connection and try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -275,62 +296,127 @@ class _SupervisorFaceRegisterScreenState
   @override
   Widget build(BuildContext context) {
     final ready = _controller?.value.isInitialized == true;
+    final captured = _captured;
+    final pad = MediaQuery.paddingOf(context);
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         children: [
-          Positioned.fill(child: _preview()),
-          Positioned(
-            top: 40,
-            left: 16,
-            child: IconButton(
-              icon: const Icon(Icons.close, color: Colors.white),
-              onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-            ),
+          Positioned.fill(
+            child: captured != null
+                ? Image.file(File(captured.path), fit: BoxFit.cover)
+                : _preview(),
           ),
+          if (captured == null && ready && _error == null)
+            const Positioned.fill(
+              child: IgnorePointer(child: CustomPaint(painter: _OvalGuide())),
+            ),
+          // Top bar: close + title + guidance.
           Positioned(
-            top: 44,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(999),
+            top: pad.top + 8,
+            left: 8,
+            right: 8,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    SizedBox(
+                      width: SupervisorTheme.minTap,
+                      height: SupervisorTheme.minTap,
+                      child: IconButton(
+                        tooltip: 'Close',
+                        icon: const Icon(Icons.close_rounded,
+                            color: Colors.white, size: 26),
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.of(context).pop(false),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        captured == null ? 'Register your face' : 'Check your photo',
+                        textAlign: TextAlign.center,
+                        style: SupervisorText.heading
+                            .copyWith(color: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: SupervisorTheme.minTap),
+                  ],
                 ),
-                child: Text(
-                  _faceConfig.guidance ?? 'Register only your face',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                const SizedBox(height: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    captured == null
+                        ? (_faceConfig.guidance ??
+                            'Fit only your face inside the oval, in good light')
+                        : 'Is your whole face clear, sharp and well lit?',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
+          // Bottom actions.
           Positioned(
-            bottom: 30,
-            left: 20,
-            right: 20,
-            child: ElevatedButton.icon(
-              onPressed: (!ready || _busy) ? null : _captureAndRegister,
-              icon: const Icon(Icons.face_retouching_natural_rounded),
-              label: const Text('Capture & Register'),
-              style: ElevatedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 54),
-                backgroundColor: SupervisorTheme.accent,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-            ),
+            left: 16,
+            right: 16,
+            bottom: pad.bottom + 20,
+            child: captured == null
+                ? SPrimaryButton(
+                    label: 'Capture',
+                    icon: Icons.camera_alt_rounded,
+                    height: 56,
+                    expand: true,
+                    onPressed: (!ready || _busy) ? null : _capture,
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 56,
+                          child: OutlinedButton.icon(
+                            onPressed: _busy ? null : _retake,
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Retake'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(
+                                  color: Colors.white70, width: 1.5),
+                              textStyle: const TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.w700),
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: SupervisorTheme.controlRadius,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SPrimaryButton(
+                          label: 'Use photo',
+                          icon: Icons.check_rounded,
+                          height: 56,
+                          expand: true,
+                          busy: _busy,
+                          onPressed: _busy ? null : _upload,
+                        ),
+                      ),
+                    ],
+                  ),
           ),
-          if (_busy)
+          if (_busy && captured != null)
             Positioned.fill(
               child: Container(
                 color: Colors.black54,
@@ -342,7 +428,7 @@ class _SupervisorFaceRegisterScreenState
                       SizedBox(height: 12),
                       Text(
                         'Registering your face…',
-                        style: TextStyle(color: Colors.white),
+                        style: TextStyle(color: Colors.white, fontSize: 16),
                       ),
                     ],
                   ),
@@ -353,6 +439,37 @@ class _SupervisorFaceRegisterScreenState
       ),
     );
   }
+}
+
+/// Dims the camera outside a centred face oval.
+class _OvalGuide extends CustomPainter {
+  const _OvalGuide();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width * 0.68;
+    final h = w * 1.3;
+    final oval = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height * 0.44),
+      width: w,
+      height: h,
+    );
+    final shade = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addOval(oval);
+    canvas.drawPath(shade, Paint()..color = Colors.black.withValues(alpha: 0.45));
+    canvas.drawOval(
+      oval,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = Colors.white.withValues(alpha: 0.9),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _OvalGuide oldDelegate) => false;
 }
 
 class _AccessView extends StatelessWidget {
@@ -390,7 +507,7 @@ class _AccessView extends StatelessWidget {
               icon: const Icon(Icons.refresh),
               label: Text(actionLabel),
               style: ElevatedButton.styleFrom(
-                minimumSize: const Size(180, 46),
+                minimumSize: const Size(180, 48),
                 backgroundColor: SupervisorTheme.accent,
                 foregroundColor: Colors.white,
               ),

@@ -274,10 +274,10 @@ class SSecondaryButton extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Status pill: coloured dot + label on the soft tint. Pass a raw backend
-/// status (resolved through [SupervisorStatus]) or an explicit [style].
+/// status (resolved through [SupervisorStatuses]) or an explicit [style].
 class SStatusPill extends StatelessWidget {
   SStatusPill(String? status, {super.key, String? label})
-      : style = SupervisorStatus.of(status, label: label);
+      : style = SupervisorStatuses.of(status, label: label);
 
   const SStatusPill.style(this.style, {super.key});
 

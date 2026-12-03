@@ -41,6 +41,8 @@ class SupervisorHomePage extends StatefulWidget {
     this.empId,
     this.onOpenTrips,
     this.onOpenTeam,
+    this.onOpenMe,
+    this.onOpenInbox,
   });
 
   final String name;
@@ -48,6 +50,12 @@ class SupervisorHomePage extends StatefulWidget {
   final VoidCallback onLogout;
   final VoidCallback? onOpenTrips;
   final VoidCallback? onOpenTeam;
+
+  /// Switch the shell to the Me tab (avatar / ⋮ menu in the top bar).
+  final VoidCallback? onOpenMe;
+
+  /// Switch the shell to the Inbox tab (decision strip "Review" actions).
+  final VoidCallback? onOpenInbox;
 
   @override
   State<SupervisorHomePage> createState() => _SupervisorHomePageState();
@@ -162,6 +170,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
                 zoneCount: state.scope.zoneIds.length,
                 onNotificationsTap: _openNotifications,
                 unreadNotificationCount: _unreadNotificationCount,
+                onOpenMe: widget.onOpenMe,
               ),
               Expanded(
                 // Static dotted background: painted once behind the scroll view

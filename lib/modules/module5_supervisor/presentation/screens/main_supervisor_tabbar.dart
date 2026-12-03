@@ -10,18 +10,19 @@ import 'package:iwms_private_app/logic/auth/auth_event.dart';
 import 'package:iwms_private_app/logic/auth/auth_state.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/logic/supervisor_bloc.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/attendance/supervisor_attendance_page.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_self_store.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_attendance_screen.dart'
     as attendance;
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_home_page.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_profile_screen.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_inbox_screen.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_me_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_trips_screen.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_animated_nav_bar.dart';
 
 /// Tabs surfaced in the supervisor shell.
-/// The 4 nav slots are: Dashboard / Trips / Attendance / Profile.
-enum SupervisorNavTab { dashboard, trips, attendance, profile }
+/// The 4 nav slots are: Today / Trips / Inbox / Me.
+enum SupervisorNavTab { dashboard, trips, inbox, me }
 
 class MainSupervisorTabBar extends StatelessWidget {
   const MainSupervisorTabBar({
@@ -58,12 +59,14 @@ class _SupervisorShellState extends State<_SupervisorShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Own punch status drives the top-bar duty chip and the Me tab's dot,
+    // whichever tab the shell opens on.
+    SupervisorSelfStore.instance.refreshTodayQuietly(_identityEmpId());
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
           (ModalRoute.of(context)?.isCurrent ?? false) &&
-          (_activeTab == SupervisorNavTab.trips ||
-              _activeTab == SupervisorNavTab.dashboard)) {
+          _refreshes(_activeTab)) {
         context.read<SupervisorBloc>().add(const SupervisorRefreshRequested());
       }
     });
@@ -73,6 +76,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       context.read<SupervisorBloc>().add(const SupervisorRefreshRequested());
+      SupervisorSelfStore.instance.refreshTodayQuietly(_identityEmpId());
     }
   }
 
@@ -84,14 +88,21 @@ class _SupervisorShellState extends State<_SupervisorShell>
   }
 
   /// Every slot the shell can show, with the app screen that unlocks it.
-  /// Profile is unconditional — a signed-in user can always reach their own
-  /// profile and sign out, whatever else they were granted.
+  /// Inbox is unconditional (each decision screen keeps its own checks), and
+  /// so is Me — a signed-in user can always reach their own profile and sign
+  /// out. Me's attendance section is gated by `supervisorAttendance` inside.
   static const _tabScreens = <SupervisorNavTab, String?>{
     SupervisorNavTab.dashboard: AppScreens.supervisorDashboard,
     SupervisorNavTab.trips: AppScreens.supervisorTrips,
-    SupervisorNavTab.attendance: AppScreens.supervisorAttendance,
-    SupervisorNavTab.profile: null,
+    SupervisorNavTab.inbox: null,
+    SupervisorNavTab.me: null,
   };
+
+  /// Tabs that show live bloc data and so join the 30 s refresh.
+  static bool _refreshes(SupervisorNavTab tab) =>
+      tab == SupervisorNavTab.trips ||
+      tab == SupervisorNavTab.dashboard ||
+      tab == SupervisorNavTab.inbox;
 
   late SupervisorNavTab _activeTab = widget.initialTab;
 
@@ -105,7 +116,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
   void _setTab(SupervisorNavTab tab) {
     if (_activeTab == tab) return;
     setState(() => _activeTab = tab);
-    if (tab == SupervisorNavTab.trips || tab == SupervisorNavTab.dashboard) {
+    if (_refreshes(tab)) {
       context.read<SupervisorBloc>().add(const SupervisorRefreshRequested());
     }
   }
@@ -124,10 +135,11 @@ class _SupervisorShellState extends State<_SupervisorShell>
           child: Scaffold(
             backgroundColor: SupervisorTheme.background,
             appBar: AppBar(
-              backgroundColor: SupervisorTheme.primary,
-              foregroundColor: Colors.white,
+              backgroundColor: SupervisorTheme.surface,
+              foregroundColor: SupervisorTheme.strongText,
+              surfaceTintColor: Colors.transparent,
               elevation: 0,
-              title: const Text('Team on duty'),
+              title: const Text('Crew on duty', style: SupervisorText.heading),
             ),
             body: const attendance.SupervisorAttendanceScreen(),
           ),
@@ -204,39 +216,64 @@ class _SupervisorShellState extends State<_SupervisorShell>
           ),
         ),
         bottomNavigationBar: BlocBuilder<SupervisorBloc, SupervisorState>(
-          builder: (context, state) => SupervisorAnimatedNavBar(
-            activeIndex: activeSlot,
-            items: slots.map(_navItemFor).toList(),
-            onTabSelected: (index) => _setTab(slots[index]),
+          builder: (context, state) =>
+              ValueListenableBuilder<SupervisorTodayAttendance?>(
+            valueListenable: SupervisorSelfStore.instance.today,
+            builder: (context, today, _) => SupervisorAnimatedNavBar(
+              activeIndex: activeSlot,
+              items: [for (final t in slots) _navItemFor(t, state, today)],
+              onTabSelected: (index) => _setTab(slots[index]),
+            ),
           ),
         ),
       ),
     );
   }
 
-  SupervisorNavItem _navItemFor(SupervisorNavTab tab) {
+  static String _labelFor(SupervisorNavTab tab) => switch (tab) {
+        SupervisorNavTab.dashboard => 'Today',
+        SupervisorNavTab.trips => 'Trips',
+        SupervisorNavTab.inbox => 'Inbox',
+        SupervisorNavTab.me => 'Me',
+      };
+
+  SupervisorNavItem _navItemFor(
+    SupervisorNavTab tab,
+    SupervisorState state,
+    SupervisorTodayAttendance? today,
+  ) {
+    final label = _labelFor(tab);
     switch (tab) {
       case SupervisorNavTab.dashboard:
-        return const SupervisorNavItem(
-          icon: Icons.dashboard_rounded,
-          label: 'Dashboard',
+        return SupervisorNavItem(
+          icon: Icons.space_dashboard_outlined,
+          selectedIcon: Icons.space_dashboard_rounded,
+          label: label,
         );
       case SupervisorNavTab.trips:
         return SupervisorNavItem(
-          icon: Icons.local_shipping_rounded,
-          label: 'Trips',
-          badgeCount: context.read<SupervisorBloc>().state.activeTrips.length,
+          icon: Icons.local_shipping_outlined,
+          selectedIcon: Icons.local_shipping_rounded,
+          label: label,
+          badgeCount: state.activeTrips.length,
         );
-      case SupervisorNavTab.attendance:
-        return const SupervisorNavItem(
-          icon: Icons.fingerprint_rounded,
-          label: 'Attendance',
+      case SupervisorNavTab.inbox:
+        return SupervisorNavItem(
+          icon: Icons.inbox_outlined,
+          selectedIcon: Icons.inbox_rounded,
+          label: label,
+          badgeCount: SupervisorInboxCounts.of(state).total,
         );
-      case SupervisorNavTab.profile:
-        return const SupervisorNavItem(
-          icon: Icons.person_rounded,
-          label: 'Profile',
-          iconAsset: 'assets/icons/profile_s.png',
+      case SupervisorNavTab.me:
+        // Red dot only once today's status is known and shows no punch-in.
+        final notIn = today != null &&
+            !today.checkedIn &&
+            context.canSeeScreen(AppScreens.supervisorAttendance);
+        return SupervisorNavItem(
+          icon: Icons.person_outline_rounded,
+          selectedIcon: Icons.person_rounded,
+          label: label,
+          showDot: notIn,
         );
     }
   }
@@ -245,7 +282,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
     final empId = _identityEmpId();
     final requiredScreen = _tabScreens[_activeTab];
     if (requiredScreen != null && !context.canSeeScreen(requiredScreen)) {
-      return _NoAccessTab(tabLabel: _navItemFor(_activeTab).label);
+      return _NoAccessTab(tabLabel: _labelFor(_activeTab));
     }
 
     switch (_activeTab) {
@@ -256,16 +293,20 @@ class _SupervisorShellState extends State<_SupervisorShell>
           onLogout: _logout,
           onOpenTrips: () => _setTab(SupervisorNavTab.trips),
           onOpenTeam: _openTeam,
+          onOpenMe: () => _setTab(SupervisorNavTab.me),
+          onOpenInbox: () => _setTab(SupervisorNavTab.inbox),
         );
       case SupervisorNavTab.trips:
         return const SupervisorTripsScreen();
-      case SupervisorNavTab.attendance:
-        return SupervisorAttendancePage(name: name);
-      case SupervisorNavTab.profile:
-        return SupervisorProfileScreen(
+      case SupervisorNavTab.inbox:
+        return const SupervisorInboxScreen();
+      case SupervisorNavTab.me:
+        return SupervisorMeScreen(
           name: name,
           empId: empId,
           onLogout: _logout,
+          attendanceAllowed:
+              context.canSeeScreen(AppScreens.supervisorAttendance),
         );
     }
   }
@@ -289,25 +330,23 @@ class _NoAccessTab extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.lock_outline_rounded,
-            size: 40,
-            color: SupervisorTheme.mutedText,
+          const SIconSquare(
+            icon: Icons.lock_outline_rounded,
+            color: SupervisorTheme.neutral,
+            soft: SupervisorTheme.neutralSoft,
+            size: 64,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           Text(
             "You don't have access to $tabLabel.",
             textAlign: TextAlign.center,
-            style: TextStyle(color: SupervisorTheme.mutedText, fontSize: 14),
+            style: SupervisorText.heading,
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
             'Ask your administrator to grant it in Staff Access Configuration.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: SupervisorTheme.mutedText.withOpacity(0.7),
-              fontSize: 12,
-            ),
+            style: SupervisorText.caption.copyWith(fontSize: 14),
           ),
         ],
       ),

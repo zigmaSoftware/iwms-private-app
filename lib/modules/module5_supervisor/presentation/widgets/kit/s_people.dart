@@ -103,7 +103,7 @@ class SPersonRow extends StatelessWidget {
   final String? photoUrl;
   final String? phone;
 
-  /// Raw status (e.g. "Present", "Absent") resolved via [SupervisorStatus].
+  /// Raw status (e.g. "Present", "Absent") resolved via [SupervisorStatuses].
   final String? status;
   final String? statusLabel;
   final VoidCallback? onTap;
@@ -187,7 +187,7 @@ class SAttendanceChip extends StatelessWidget {
         soft: SupervisorTheme.neutralSoft,
       );
     }
-    final style = SupervisorStatus.of(raw);
+    final style = SupervisorStatuses.of(raw);
     return SPill(label: style.label, color: style.color, soft: style.soft);
   }
 }
