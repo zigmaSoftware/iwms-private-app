@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
+import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/models/vehicle_breakdown_models.dart';
 import 'package:iwms_private_app/data/repositories/vehicle_breakdown_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_state_views.dart';
-import 'package:iwms_private_app/shared/widgets/keyboard_safe_bottom_sheet.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_photo_viewer.dart';
 
 /// Vehicle breakdown reports awaiting (or already given) this supervisor's
-/// approval — reachable from the Dashboard's "Breakdowns" quick-action tile
-/// and from the header bell icon.
+/// decision. Status filter on top; each card shows a Reported → Approved →
+/// Repaired stepper, the reason and location, photos, original and
+/// replacement crew, and the action for its stage.
 class SupervisorBreakdownsScreen extends StatefulWidget {
   const SupervisorBreakdownsScreen({super.key, this.breakdownId});
 
@@ -21,6 +22,8 @@ class SupervisorBreakdownsScreen extends StatefulWidget {
       _SupervisorBreakdownsScreenState();
 }
 
+enum _BdFilter { pending, outOfService, repaired, rejected, all }
+
 class _SupervisorBreakdownsScreenState
     extends State<SupervisorBreakdownsScreen> {
   final VehicleBreakdownRepository _repo = VehicleBreakdownRepository();
@@ -29,10 +32,12 @@ class _SupervisorBreakdownsScreenState
   String? _error;
   List<VehicleBreakdownReport> _reports = const [];
   final Set<String> _busyIds = {};
+  _BdFilter _filter = _BdFilter.pending;
 
   @override
   void initState() {
     super.initState();
+    if (widget.breakdownId != null) _filter = _BdFilter.all;
     _load();
   }
 
@@ -54,178 +59,154 @@ class _SupervisorBreakdownsScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = friendlyError(e, fallback: 'Could not load breakdown reports.');
         _loading = false;
       });
     }
   }
 
   Future<void> _openReplacementPlan(VehicleBreakdownReport r) async {
-    final result = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    final result = await SSheet.show<bool>(
+      context,
       builder: (_) => _ReplacementPlanSheet(report: r, repo: _repo),
     );
     if (result == true) await _load();
   }
 
   Future<void> _reject(VehicleBreakdownReport r) async {
-    final remarks = await _promptRejectionRemarks();
-    if (remarks == null) return;
+    final remarks = await SReasonDialog.show(
+      context,
+      title: 'Reject this breakdown?',
+      message:
+          'The driver is told the report was not accepted and the trip stays on this vehicle.',
+      label: 'Reason',
+      hint: 'Why is it rejected?',
+      confirmLabel: 'Reject',
+      required: true,
+      destructive: true,
+    );
+    if (remarks == null || !mounted) return;
     setState(() => _busyIds.add(r.uniqueId));
     try {
       await _repo.reject(r.uniqueId, rejectionRemarks: remarks);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Breakdown rejected.')));
+      AppFlash.success(context, 'Breakdown rejected.');
+      setState(() => _busyIds.remove(r.uniqueId));
       await _load();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
+      AppFlash.error(
+          context, friendlyError(e, fallback: 'Could not reject the report.'));
       setState(() => _busyIds.remove(r.uniqueId));
     }
   }
 
   Future<void> _markRepaired(VehicleBreakdownReport r) async {
-    final remarks = await _promptRepairRemarks(r);
-    if (remarks == null) return;
+    final remarks = await SReasonDialog.show(
+      context,
+      title: 'Mark vehicle repaired?',
+      message:
+          '${r.breakdownVehicleNo.isEmpty ? 'The vehicle' : r.breakdownVehicleNo} '
+          'goes back to active and its trips can start again.',
+      label: 'Repair remarks',
+      hint: 'What was fixed?',
+      confirmLabel: 'Mark repaired',
+      required: false,
+    );
+    if (remarks == null || !mounted) return;
     setState(() => _busyIds.add(r.uniqueId));
     try {
       await _repo.markRepaired(r.uniqueId, repairRemarks: remarks);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Vehicle marked repaired — back in service.')));
+      AppFlash.success(context, 'Vehicle marked repaired — back in service.');
       setState(() => _busyIds.remove(r.uniqueId));
       await _load();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
+      AppFlash.error(context,
+          friendlyError(e, fallback: 'Could not mark the vehicle repaired.'));
       setState(() => _busyIds.remove(r.uniqueId));
     }
   }
 
-  /// Returns the (possibly empty) repair remarks, or null if cancelled.
-  Future<String?> _promptRepairRemarks(VehicleBreakdownReport r) async {
-    final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Mark vehicle repaired'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${r.breakdownVehicleNo.isEmpty ? 'The vehicle' : r.breakdownVehicleNo} '
-              'goes back to active and its trips can start again.',
-              style: const TextStyle(
-                  fontSize: 13, color: SupervisorTheme.mutedText),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              style: SupervisorTheme.inputTextStyle,
-              decoration:
-                  SupervisorTheme.inputDecoration('Repair remarks (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: SupervisorTheme.success,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Mark repaired'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<String?> _promptRejectionRemarks() async {
-    final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Reject breakdown'),
-        content: TextField(
-          controller: controller,
-          style: SupervisorTheme.inputTextStyle,
-          decoration: SupervisorTheme.inputDecoration('Rejection reason'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final text = controller.text.trim();
-              if (text.isEmpty) return;
-              Navigator.of(dialogContext).pop(text);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: SupervisorTheme.danger,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Reject'),
-          ),
-        ],
-      ),
-    );
-  }
+  bool _matches(VehicleBreakdownReport r, _BdFilter f) => switch (f) {
+        _BdFilter.pending => r.isPending,
+        _BdFilter.outOfService => !r.isPending && r.canMarkRepaired,
+        _BdFilter.repaired => r.isRepaired,
+        _BdFilter.rejected =>
+          r.approvalStatus.toUpperCase() == 'REJECTED',
+        _BdFilter.all => true,
+      };
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: Text(
-            widget.breakdownId == null ? 'Breakdowns' : 'Vehicle breakdown'),
+      appBar: SAppBar(
+        title: widget.breakdownId == null ? 'Breakdowns' : 'Vehicle breakdown',
+        subtitle: widget.breakdownId == null
+            ? 'Vehicle breakdowns reported by your drivers'
+            : null,
       ),
       body: _body(),
     );
   }
 
   Widget _body() {
-    if (_loading) return const SupervisorLoadingView();
+    if (_loading) return const SLoading();
     if (_error != null) {
-      return SupervisorErrorView(message: _error!, onRetry: _load);
+      return Center(child: SEmpty.error(message: _error!, onAction: _load));
     }
-    if (_reports.isEmpty) {
-      return SupervisorEmptyView(
-        message: 'No vehicle breakdown reports.',
-        icon: Icons.car_repair_rounded,
-        onRefresh: _load,
-      );
-    }
+    final shown = _reports.where((r) => _matches(r, _filter)).toList();
     return RefreshIndicator(
       color: SupervisorTheme.accent,
       onRefresh: _load,
-      child: ListView.separated(
+      child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-        itemCount: _reports.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (_, i) => _BreakdownCard(
-          report: _reports[i],
-          busy: _busyIds.contains(_reports[i].uniqueId),
-          onArrangeReplacement: () => _openReplacementPlan(_reports[i]),
-          onReject: () => _reject(_reports[i]),
-          onMarkRepaired: () => _markRepaired(_reports[i]),
-        ),
+        padding: EdgeInsets.fromLTRB(
+            16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+        children: [
+          if (widget.breakdownId == null) ...[
+            SFilterChips<_BdFilter>(
+              selected: _filter,
+              onChanged: (f) => setState(() => _filter = f),
+              segments: [
+                for (final (f, label) in const [
+                  (_BdFilter.pending, 'To approve'),
+                  (_BdFilter.outOfService, 'Out of service'),
+                  (_BdFilter.repaired, 'Repaired'),
+                  (_BdFilter.rejected, 'Rejected'),
+                  (_BdFilter.all, 'All'),
+                ])
+                  SSegment(f, label,
+                      count: _reports.where((r) => _matches(r, f)).length),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (shown.isEmpty)
+            SCard(
+              child: SEmpty(
+                icon: Icons.car_repair_rounded,
+                tone: _filter == _BdFilter.pending ? SupervisorTone.done : null,
+                title: _filter == _BdFilter.pending
+                    ? 'No breakdowns waiting'
+                    : 'No breakdown reports here',
+              ),
+            )
+          else
+            for (final r in shown)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _BreakdownCard(
+                  report: r,
+                  busy: _busyIds.contains(r.uniqueId),
+                  onArrangeReplacement: () => _openReplacementPlan(r),
+                  onReject: () => _reject(r),
+                  onMarkRepaired: () => _markRepaired(r),
+                ),
+              ),
+        ],
       ),
     );
   }
@@ -246,285 +227,197 @@ class _BreakdownCard extends StatelessWidget {
   final VoidCallback onReject;
   final VoidCallback onMarkRepaired;
 
-  Color get _statusColor {
-    switch (report.approvalStatus.toUpperCase()) {
-      case 'APPROVED':
-        return SupervisorTheme.success;
-      case 'REJECTED':
-        return SupervisorTheme.danger;
-      default:
-        return SupervisorTheme.warning;
-    }
-  }
-
-  void _showFullImage(BuildContext context, String url) {
-    showDialog<void>(
-      context: context,
-      barrierColor: Colors.black87,
-      builder: (dialogContext) => GestureDetector(
-        onTap: () => Navigator.of(dialogContext).pop(),
-        child: Stack(
-          children: [
-            Center(
-              child: InteractiveViewer(
-                child: Image.network(
-                  url,
-                  errorBuilder: (_, __, ___) => const Icon(
-                    Icons.broken_image_outlined,
-                    size: 48,
-                    color: Colors.white70,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 40,
-              right: 16,
-              child: IconButton(
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
-                onPressed: () => Navigator.of(dialogContext).pop(),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _photoRow(BuildContext context) {
-    return SizedBox(
-      height: 64,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: report.photoUrls.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (_, i) {
-          final url = report.photoUrls[i];
-          return GestureDetector(
-            onTap: () => _showFullImage(context, url),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.network(
-                url,
-                width: 64,
-                height: 64,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  width: 64,
-                  height: 64,
-                  color: SupervisorTheme.surfaceMuted,
-                  child: const Icon(Icons.broken_image_outlined,
-                      size: 20, color: SupervisorTheme.mutedText),
-                ),
-                loadingBuilder: (context, child, progress) {
-                  if (progress == null) return child;
-                  return Container(
-                    width: 64,
-                    height: 64,
-                    color: SupervisorTheme.surfaceMuted,
-                    child: const Center(
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: SupervisorTheme.hairline),
-        boxShadow: SupervisorTheme.softShadow,
-      ),
+    final r = report;
+    final rejected = r.approvalStatus.toUpperCase() == 'REJECTED';
+    final tone = r.isPending
+        ? SupervisorTone.problem
+        : rejected
+            ? SupervisorTone.neutral
+            : r.isRepaired
+                ? SupervisorTone.done
+                : SupervisorTone.waiting;
+    final step = r.isRepaired ? 2 : (r.isPending || rejected ? 0 : 1);
+    return SCard(
+      edgeColor: tone.color,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.car_repair_rounded,
-                  color: SupervisorTheme.danger, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  report.breakdownVehicleNo.isEmpty
-                      ? 'Vehicle breakdown'
-                      : report.breakdownVehicleNo,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _statusColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(9),
-                  border:
-                      Border.all(color: _statusColor.withValues(alpha: 0.4)),
-                ),
-                child: Text(
-                  report.approvalStatus.toUpperCase(),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: _statusColor,
-                  ),
-                ),
-              ),
+              if (r.breakdownVehicleNo.isNotEmpty)
+                SPlateChip(r.breakdownVehicleNo)
+              else
+                const Text('Vehicle breakdown', style: SupervisorText.heading),
+              const Spacer(),
+              SStatusPill(r.approvalStatus),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            'Reason: ${report.breakdownReason}',
-            style: const TextStyle(
-                fontSize: 12.5, color: SupervisorTheme.mutedText),
-          ),
-          if (report.breakdownLocation.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          if (!rejected) _Stepper(step: step),
+          if (!rejected) const SizedBox(height: 12),
+          Text(r.breakdownReason.isEmpty ? 'No reason given' : r.breakdownReason,
+              style: SupervisorText.label
+                  .copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
+          if (r.breakdownLocation.isNotEmpty || r.breakdownTime.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
-              'Location: ${report.breakdownLocation}',
-              style: const TextStyle(
-                  fontSize: 12.5, color: SupervisorTheme.mutedText),
+              [r.breakdownLocation, r.breakdownTime]
+                  .where((v) => v.trim().isNotEmpty)
+                  .join(' · '),
+              style: SupervisorText.caption.copyWith(fontSize: 14),
             ),
           ],
-          const SizedBox(height: 8),
-          Text(
-            'Original crew: ${report.originalDriverName} / ${report.originalOperatorName}',
-            style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: SupervisorTheme.strongText),
+          const SizedBox(height: 10),
+          SKeyValueRow(
+            icon: Icons.groups_outlined,
+            label: 'Original crew',
+            value: [r.originalDriverName, r.originalOperatorName]
+                .where((v) => v.trim().isNotEmpty)
+                .join(' / '),
           ),
-          if (report.replacementVehicleNo.isNotEmpty ||
-              report.replacementDriverName.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Replacement: ${report.replacementVehicleNo} — '
-              '${report.replacementDriverName} / ${report.replacementOperatorName}',
-              style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: SupervisorTheme.info),
+          if (r.replacementVehicleNo.isNotEmpty ||
+              r.replacementDriverName.isNotEmpty)
+            SKeyValueRow(
+              icon: Icons.swap_horiz_rounded,
+              label: 'Replacement',
+              valueColor: SupervisorTheme.info,
+              value: [
+                r.replacementVehicleNo,
+                [r.replacementDriverName, r.replacementOperatorName]
+                    .where((v) => v.trim().isNotEmpty)
+                    .join(' / '),
+              ].where((v) => v.trim().isNotEmpty).join(' — '),
             ),
+          if (r.photoUrls.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SupervisorPhotoStrip(urls: r.photoUrls),
           ],
-          if (report.photoUrls.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Photos',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: SupervisorTheme.mutedText,
-              ),
-            ),
-            const SizedBox(height: 6),
-            _photoRow(context),
-          ],
-          if (report.isPending) ...[
-            const SizedBox(height: 12),
+          if (r.isPending) ...[
+            const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
+                  child: SSecondaryButton(
+                    label: 'Reject',
+                    color: SupervisorTheme.danger,
+                    expand: true,
                     onPressed: busy ? null : onReject,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: SupervisorTheme.danger,
-                      side: BorderSide(
-                          color: SupervisorTheme.danger.withValues(alpha: 0.4)),
-                    ),
-                    child: const Text('Reject'),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: ElevatedButton(
+                  flex: 2,
+                  child: SPrimaryButton(
+                    label: 'Arrange replacement',
+                    icon: Icons.swap_horiz_rounded,
+                    expand: true,
+                    busy: busy,
                     onPressed: busy ? null : onArrangeReplacement,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: SupervisorTheme.success,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Text('Arrange replacement'),
                   ),
                 ),
               ],
             ),
-          ] else if (report.canMarkRepaired) ...[
+          ] else if (r.canMarkRepaired) ...[
+            const SizedBox(height: 12),
+            const SBanner(
+              tone: SupervisorTone.waiting,
+              message: 'Vehicle is out of service until marked repaired.',
+            ),
             const SizedBox(height: 10),
-            Text(
-              'Vehicle is out of service until marked repaired.',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: SupervisorTheme.danger,
-              ),
+            SPrimaryButton(
+              label: 'Mark repaired',
+              icon: Icons.build_circle_outlined,
+              color: SupervisorTheme.success,
+              expand: true,
+              busy: busy,
+              onPressed: busy ? null : onMarkRepaired,
             ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: busy ? null : onMarkRepaired,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: SupervisorTheme.success,
-                  foregroundColor: Colors.white,
-                ),
-                icon: busy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.build_circle_outlined, size: 18),
-                label: const Text('Mark repaired'),
-              ),
-            ),
-          ] else if (report.isRepaired) ...[
+          ] else if (r.isRepaired) ...[
             const SizedBox(height: 8),
             Text(
               [
                 'Repaired',
-                if (report.repairedByName.isNotEmpty)
-                  'by ${report.repairedByName}',
-                if (report.repairRemarks.isNotEmpty)
-                  '— ${report.repairRemarks}',
+                if (r.repairedByName.isNotEmpty) 'by ${r.repairedByName}',
+                if (r.repairRemarks.isNotEmpty) '— ${r.repairRemarks}',
               ].join(' '),
               style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: SupervisorTheme.success),
             ),
-          ] else if (report.rejectionRemarks.isNotEmpty) ...[
+          ] else if (r.rejectionRemarks.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              'Rejection reason: ${report.rejectionRemarks}',
-              style:
-                  const TextStyle(fontSize: 12, color: SupervisorTheme.danger),
+            SBanner(
+              tone: SupervisorTone.neutral,
+              title: 'Rejection reason',
+              message: r.rejectionRemarks,
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Reported → Approved → Repaired.
+class _Stepper extends StatelessWidget {
+  const _Stepper({required this.step});
+
+  final int step;
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = ['Reported', 'Replacement', 'Repaired'];
+    return Row(
+      children: [
+        for (var i = 0; i < labels.length; i++) ...[
+          if (i > 0)
+            Expanded(
+              child: Container(
+                height: 2,
+                margin: const EdgeInsets.only(bottom: 18),
+                color: i <= step
+                    ? SupervisorTheme.success
+                    : SupervisorTheme.hairline,
+              ),
+            ),
+          Column(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: i < step
+                      ? SupervisorTheme.success
+                      : i == step
+                          ? SupervisorTheme.surface
+                          : SupervisorTheme.surface,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: i <= step
+                        ? SupervisorTheme.success
+                        : SupervisorTheme.inputLine,
+                    width: 2,
+                  ),
+                ),
+                child: i < step
+                    ? const Icon(Icons.check_rounded,
+                        size: 16, color: Colors.white)
+                    : null,
+              ),
+              const SizedBox(height: 4),
+              Text(labels[i],
+                  style: SupervisorText.caption.copyWith(
+                      color: i <= step
+                          ? SupervisorTheme.strongText
+                          : SupervisorTheme.faintText,
+                      fontWeight: i == step ? FontWeight.w700 : FontWeight.w500)),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -615,7 +508,8 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = e.toString();
+        _loadError = friendlyError(e,
+            fallback: 'Could not load free vehicles and staff.');
         _loadingOptions = false;
       });
     }
@@ -658,7 +552,8 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
     } catch (e) {
       if (!mounted || _replacementVehicleId != id) return;
       setState(() {
-        _previewError = e.toString();
+        _previewError = friendlyError(e,
+            fallback: 'Could not load the vehicle\'s other trips.');
         _loadingPreview = false;
       });
     }
@@ -701,37 +596,40 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
         substitutePlanIds: preview == null ? null : _substitutePlanIds.toList(),
       );
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);
+      final host = navigator.context;
       if (skipped.isNotEmpty) {
         await showDialog<void>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: const Text('Approved — some trips were not moved'),
+            backgroundColor: SupervisorTheme.surface,
+            shape: const RoundedRectangleBorder(
+                borderRadius: SupervisorTheme.cardRadius),
+            title: const Text('Approved — some trips were not moved',
+                style: SupervisorText.heading),
             content: Text(
               '${skipped.join('\n')}\n\nThey stay on the broken vehicle. '
               'Use "Change vehicle" on those trips.',
+              style: SupervisorText.body,
             ),
             actions: [
-              TextButton(
+              STextButton(
+                label: 'OK',
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('OK'),
               ),
             ],
           ),
         );
       }
       navigator.pop(true);
-      if (skipped.isEmpty) {
-        messenger.showSnackBar(
-          const SnackBar(
-              content: Text('Breakdown approved — vehicle replaced.')),
-        );
+      if (skipped.isEmpty && host.mounted) {
+        AppFlash.success(host, 'Breakdown approved — vehicle replaced.');
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _saveError = e.toString();
+        _saveError =
+            friendlyError(e, fallback: 'Could not approve the breakdown.');
         _saving = false;
       });
     }
@@ -739,79 +637,55 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
 
   InputDecoration _fieldDecoration(String label) {
     final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(14),
-      borderSide: const BorderSide(color: SupervisorTheme.hairline),
+      borderRadius: SupervisorTheme.controlRadius,
+      borderSide: const BorderSide(color: SupervisorTheme.inputLine),
     );
     return InputDecoration(
       labelText: label,
-      labelStyle: const TextStyle(
-          color: SupervisorTheme.mutedText, fontWeight: FontWeight.w500),
+      labelStyle: SupervisorText.label.copyWith(color: SupervisorTheme.mutedText),
       filled: true,
-      fillColor: SupervisorTheme.surfaceMuted,
+      fillColor: SupervisorTheme.surface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: border,
       enabledBorder: border,
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: SupervisorTheme.accent, width: 1.4),
+        borderRadius: SupervisorTheme.controlRadius,
+        borderSide: const BorderSide(color: SupervisorTheme.accent, width: 1.6),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    return KeyboardSafeBottomSheet(
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.9 - keyboardInset,
-        ),
-        decoration: const BoxDecoration(
-          color: SupervisorTheme.surface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(top: 12),
-                  decoration: BoxDecoration(
-                    color: SupervisorTheme.hairline,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+    final r = widget.report;
+    return SSheet(
+      title: 'Arrange replacement',
+      subtitle: r.breakdownVehicleNo.isEmpty
+          ? 'Pick a vehicle and crew, then approve'
+          : 'Broken down: ${r.breakdownVehicleNo}',
+      actions: _loadingOptions || _loadError != null
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_saveError != null) ...[
+                  SBanner(tone: SupervisorTone.problem, message: _saveError!),
+                  const SizedBox(height: 10),
+                ],
+                SPrimaryButton(
+                  label: _replacementVehicleId == null
+                      ? 'Pick a replacement vehicle'
+                      : 'Approve & assign replacement',
+                  icon: Icons.check_rounded,
+                  color: SupervisorTheme.success,
+                  expand: true,
+                  busy: _saving,
+                  onPressed: _canSave ? _submit : null,
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                child: Text(
-                  'Arrange replacement',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text(
-                  'Broken down: ${widget.report.breakdownVehicleNo}',
-                  style: const TextStyle(
-                      color: SupervisorTheme.mutedText,
-                      fontWeight: FontWeight.w600),
-                ),
-              ),
-              Flexible(child: _body()),
-            ],
-          ),
-        ),
-      ),
+              ],
+            ),
+      child: _body(),
     );
   }
 
@@ -843,34 +717,9 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
   }
 
   Widget _body() {
-    if (_loadingOptions) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 40),
-        child: Center(
-            child: CircularProgressIndicator(color: SupervisorTheme.accent)),
-      );
-    }
+    if (_loadingOptions) return const SLoading();
     if (_loadError != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_loadError!,
-                style: const TextStyle(color: SupervisorTheme.mutedText)),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _load,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SupervisorTheme.accent,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      );
+      return SEmpty.error(message: _loadError!, onAction: _load);
     }
 
     final r = widget.report;
@@ -880,120 +729,129 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
     final operatorName = r.replacementOperatorName.isNotEmpty
         ? r.replacementOperatorName
         : r.originalOperatorName;
+    var step = 0;
+    final hasStops = r.pendingBins.isNotEmpty || r.pendingHouseholdCount > 0;
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-          20, 4, 20, 16 + MediaQuery.viewPaddingOf(context).bottom),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          DropdownButtonFormField<String>(
-            value: _replacementVehicleId,
-            isExpanded: true,
-            dropdownColor: SupervisorTheme.surface,
-            decoration: _fieldDecoration('Replacement vehicle'),
-            items: _vehicles
-                .map((v) => DropdownMenuItem(
-                      value: v.uniqueId,
-                      child: Text(v.label, overflow: TextOverflow.ellipsis),
-                    ))
-                .toList(),
-            onChanged: _saving ? null : _selectVehicle,
-          ),
-          if (_vehicles.isEmpty) ...[
-            const SizedBox(height: 6),
-            const Text(
-              'No vehicle is free today',
-              style: TextStyle(
-                color: SupervisorTheme.danger,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            value: _replacementDriverId,
-            isExpanded: true,
-            dropdownColor: SupervisorTheme.surface,
-            decoration: _fieldDecoration('Replacement driver'),
-            items: _crewItems(_drivers, driverName),
-            onChanged: (v) =>
-                setState(() => _replacementDriverId = v ?? _keepCrew),
-          ),
-          const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            value: _replacementOperatorId,
-            isExpanded: true,
-            dropdownColor: SupervisorTheme.surface,
-            decoration: _fieldDecoration('Replacement operator'),
-            items: _crewItems(_operators, operatorName),
-            onChanged: (v) =>
-                setState(() => _replacementOperatorId = v ?? _keepCrew),
-          ),
-          if (r.pendingBins.isNotEmpty || r.pendingHouseholdCount > 0)
-            ..._stopsSection(),
-          ..._previewSections(),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _remarksController,
-            decoration: _fieldDecoration('Remarks (optional)'),
-          ),
-          if (_saveError != null) ...[
-            const SizedBox(height: 10),
-            Text(_saveError!,
-                style: const TextStyle(color: SupervisorTheme.danger)),
-          ],
-          const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _canSave ? _submit : null,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SupervisorTheme.success,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Approve & assign replacement'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sectionTitle(String title, {String? subtitle}) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: SupervisorTheme.strongText,
-            ),
-          ),
-          if (subtitle != null)
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _StepHeader(
+          number: ++step,
+          title: 'Replacement vehicle',
+          subtitle: 'Free vehicles today',
+          done: _replacementVehicleId != null,
+        ),
+        if (_vehicles.isEmpty)
+          const SBanner(
+            tone: SupervisorTone.problem,
+            message: 'No vehicle is free today.',
+          )
+        else
+          for (final v in _vehicles)
             Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                subtitle,
-                style: const TextStyle(
-                    fontSize: 12, color: SupervisorTheme.mutedText),
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _RadioCard(
+                selected: _replacementVehicleId == v.uniqueId,
+                label: v.label,
+                icon: Icons.local_shipping_outlined,
+                onTap: _saving ? null : () => _selectVehicle(v.uniqueId),
               ),
             ),
-        ],
-      ),
+        _StepHeader(
+          number: ++step,
+          title: 'Crew',
+          subtitle: 'Keep the current crew or pick someone free',
+          done: true,
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: _replacementDriverId,
+          isExpanded: true,
+          dropdownColor: SupervisorTheme.surface,
+          style: SupervisorText.body,
+          decoration: _fieldDecoration('Driver'),
+          items: _crewItems(_drivers, driverName),
+          onChanged: _saving
+              ? null
+              : (v) => setState(() => _replacementDriverId = v ?? _keepCrew),
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          initialValue: _replacementOperatorId,
+          isExpanded: true,
+          dropdownColor: SupervisorTheme.surface,
+          style: SupervisorText.body,
+          decoration: _fieldDecoration('Operator'),
+          items: _crewItems(_operators, operatorName),
+          onChanged: _saving
+              ? null
+              : (v) =>
+                  setState(() => _replacementOperatorId = v ?? _keepCrew),
+        ),
+        if (hasStops) ..._stopsSection(++step),
+        ..._previewSections(() => ++step),
+        _StepHeader(
+          number: ++step,
+          title: 'Review',
+          done: _replacementVehicleId != null,
+        ),
+        SCard(
+          color: SupervisorTheme.surfaceMuted,
+          child: Column(
+            children: [
+              SKeyValueRow(
+                icon: Icons.car_crash_outlined,
+                label: 'Broken vehicle',
+                value: r.breakdownVehicleNo.isEmpty ? '—' : r.breakdownVehicleNo,
+              ),
+              SKeyValueRow(
+                icon: Icons.local_shipping_outlined,
+                label: 'Replacement',
+                valueColor: _replacementVehicleId == null
+                    ? SupervisorTheme.faintText
+                    : SupervisorTheme.success,
+                value: _vehicles
+                        .where((v) => v.uniqueId == _replacementVehicleId)
+                        .map((v) => v.label)
+                        .firstOrNull ??
+                    'Not chosen',
+              ),
+              if (r.pendingBins.isNotEmpty)
+                SKeyValueRow(
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Points carried',
+                  value: '${_selectedStops.length} of ${r.pendingBins.length}',
+                ),
+              if (r.pendingHouseholdCount > 0)
+                SKeyValueRow(
+                  icon: Icons.home_outlined,
+                  label: 'Households carried',
+                  value: '${r.pendingHouseholdCount}',
+                ),
+              if (_preview != null && _preview!.upcomingTrips.isNotEmpty)
+                SKeyValueRow(
+                  icon: Icons.route_outlined,
+                  label: 'Other trips moved',
+                  value:
+                      '${_moveTripIds.length} of ${_preview!.upcomingTrips.length}',
+                ),
+              if (_preview != null && _preview!.plans.isNotEmpty)
+                SKeyValueRow(
+                  icon: Icons.event_repeat_rounded,
+                  label: 'Plans substituted',
+                  value:
+                      '${_substitutePlanIds.length} of ${_preview!.plans.length}',
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _remarksController,
+          enabled: !_saving,
+          style: SupervisorText.body,
+          decoration: _fieldDecoration('Remarks (optional)'),
+        ),
+      ],
     );
   }
 
@@ -1005,64 +863,81 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
     String? warning,
   }) {
     return InkWell(
+      borderRadius: SupervisorTheme.controlRadius,
       onTap: _saving ? null : () => onChanged(!checked),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Checkbox(
-            value: checked,
-            activeColor: SupervisorTheme.accent,
-            onChanged: _saving ? null : (v) => onChanged(v ?? false),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: SupervisorTheme.strongText,
-                    ),
-                  ),
-                  if (subtitle != null && subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                          fontSize: 12, color: SupervisorTheme.mutedText),
-                    ),
-                  if (warning != null)
-                    Text(
-                      '⚠ $warning',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: SupervisorTheme.warning,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Checkbox(
+              value: checked,
+              activeColor: SupervisorTheme.accent,
+              onChanged: _saving ? null : (v) => onChanged(v ?? false),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: SupervisorText.label.copyWith(
+                            fontSize: 15, fontWeight: FontWeight.w600)),
+                    if (subtitle != null && subtitle.isNotEmpty)
+                      Text(subtitle, style: SupervisorText.caption),
+                    if (warning != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.warning_amber_rounded,
+                              size: 16, color: SupervisorTheme.warning),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(warning,
+                                style: SupervisorText.caption.copyWith(
+                                    color: SupervisorTheme.warning,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                        ],
                       ),
-                    ),
-                ],
+                    ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  List<Widget> _stopsSection() {
+  List<Widget> _stopsSection(int number) {
     final r = widget.report;
+    final all = _selectedStops.length == r.pendingBins.length;
     return [
-      _sectionTitle(
-        'Remaining collection points (${_selectedStops.length}/${r.pendingBins.length})',
+      _StepHeader(
+        number: number,
+        title: 'Stops to carry',
         subtitle: [
           if (r.pendingBins.isNotEmpty)
-            'Ticked stops move to the replacement trip.',
+            '${_selectedStops.length} of ${r.pendingBins.length} points ticked — they move to the replacement trip.',
           if (r.pendingHouseholdCount > 0)
             '${r.pendingHouseholdCount} household stop(s) always move.',
         ].join(' '),
+        done: _selectedStops.isNotEmpty || r.pendingBins.isEmpty,
+        trailing: r.pendingBins.length > 1
+            ? STextButton(
+                label: all ? 'Clear' : 'Select all',
+                onPressed: _saving
+                    ? null
+                    : () => setState(() => all
+                        ? _selectedStops.clear()
+                        : _selectedStops
+                            .addAll(r.pendingBins.map((s) => s.uniqueId))),
+              )
+            : null,
       ),
       for (final stop in r.pendingBins)
         _checkRow(
@@ -1076,45 +951,31 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
     ];
   }
 
-  List<Widget> _previewSections() {
+  List<Widget> _previewSections(int Function() nextStep) {
     if (_replacementVehicleId == null) return const [];
     if (_loadingPreview) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 18),
-          child: Center(
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: SupervisorTheme.accent),
-            ),
-          ),
-        ),
-      ];
+      return const [SLoading(padding: EdgeInsets.symmetric(vertical: 20))];
     }
     if (_previewUnavailable) {
       return const [
         SizedBox(height: 14),
-        Text(
-          'Other-trip preview is unavailable on this server. '
-          'You can still approve this replacement. Other trips will stay '
-          'on the broken vehicle; trip plan replacements follow server defaults.',
-          style: TextStyle(fontSize: 12, color: SupervisorTheme.mutedText),
+        SBanner(
+          tone: SupervisorTone.neutral,
+          message: 'Other-trip preview is unavailable on this server. '
+              'You can still approve this replacement. Other trips will stay '
+              'on the broken vehicle; trip plan replacements follow server defaults.',
         ),
       ];
     }
     if (_previewError != null) {
       return [
         const SizedBox(height: 14),
-        Text(
-          'Could not load the vehicle\'s other trips: $_previewError\n'
-          'Approving now moves none of them; trip plans use the default.',
-          style: const TextStyle(fontSize: 12, color: SupervisorTheme.danger),
-        ),
-        TextButton(
-          onPressed: () => _selectVehicle(_replacementVehicleId),
-          child: const Text('Retry'),
+        SBanner(
+          tone: SupervisorTone.problem,
+          message: '$_previewError\n'
+              'Approving now moves none of them; trip plans use the default.',
+          actionLabel: 'Retry',
+          onAction: () => _selectVehicle(_replacementVehicleId),
         ),
       ];
     }
@@ -1129,10 +990,12 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
         .firstOrNull;
     return [
       if (preview.upcomingTrips.isNotEmpty) ...[
-        _sectionTitle(
-          'Other trips of $vehicleNo',
+        _StepHeader(
+          number: nextStep(),
+          title: 'Other trips of $vehicleNo',
           subtitle: 'Ticked trips move to the replacement with their own '
               'crew. Unticked ones stay blocked until moved or repaired.',
+          done: true,
         ),
         for (final t in preview.upcomingTrips)
           _checkRow(
@@ -1151,11 +1014,13 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
           ),
       ],
       if (preview.plans.isNotEmpty) ...[
-        _sectionTitle(
-          'Use ${replacement ?? 'the replacement'} for upcoming days',
+        _StepHeader(
+          number: nextStep(),
+          title: 'Use ${replacement ?? 'the replacement'} for upcoming days',
           subtitle: 'Ticked plans run on it with their own crew from '
               '${preview.substituteFromDate.isEmpty ? 'tomorrow' : preview.substituteFromDate} '
               'until $vehicleNo is repaired.',
+          done: true,
         ),
         for (final p in preview.plans)
           _checkRow(
@@ -1172,5 +1037,107 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
           ),
       ],
     ];
+  }
+}
+
+/// Numbered step title inside the replacement sheet; the circle turns green
+/// once the step has what it needs.
+class _StepHeader extends StatelessWidget {
+  const _StepHeader({
+    required this.number,
+    required this.title,
+    this.subtitle,
+    this.done = false,
+    this.trailing,
+  });
+
+  final int number;
+  final String title;
+  final String? subtitle;
+  final bool done;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: done ? SupervisorTheme.success : SupervisorTheme.accentSoft,
+              shape: BoxShape.circle,
+            ),
+            child: done
+                ? const Icon(Icons.check_rounded, size: 16, color: Colors.white)
+                : Text('$number',
+                    style: SupervisorText.caption.copyWith(
+                        color: SupervisorTheme.accent,
+                        fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: SupervisorText.heading.copyWith(fontSize: 16)),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(subtitle!, style: SupervisorText.caption),
+                ],
+              ],
+            ),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+class _RadioCard extends StatelessWidget {
+  const _RadioCard({
+    required this.selected,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      borderColor: selected ? SupervisorTheme.accent : null,
+      color: selected ? SupervisorTheme.accentSoft : null,
+      child: Row(
+        children: [
+          Icon(icon,
+              color: selected ? SupervisorTheme.accent : SupervisorTheme.mutedText),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(label,
+                style: SupervisorText.label.copyWith(
+                    fontSize: 15,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600)),
+          ),
+          Icon(
+            selected
+                ? Icons.radio_button_checked_rounded
+                : Icons.radio_button_off_rounded,
+            color: selected ? SupervisorTheme.accent : SupervisorTheme.faintText,
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -9,10 +9,12 @@ import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/shared/services/notification_service.dart';
 import 'package:iwms_private_app/data/models/grievance_ticket_model.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_grievance_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
-/// Supervisor grievance queue with scoped filters, a compact ticket card,
-/// and a detail + timeline sheet.
+/// Supervisor grievance queue: stat tiles that filter, search, a ticket card
+/// with status / priority / SLA, and a detail sheet with the timeline and a
+/// call-citizen button. Polls every 30 s and raises a local notification for
+/// new tickets.
 class SupervisorGrievanceScreen extends StatefulWidget {
   const SupervisorGrievanceScreen({super.key});
 
@@ -21,27 +23,13 @@ class SupervisorGrievanceScreen extends StatefulWidget {
       _SupervisorGrievanceScreenState();
 }
 
-Color _statusColor(String? code) {
-  switch (code) {
-    case 'SUBMITTED':
-    case 'DRAFT':
-      return const Color(0xFF0288D1);
-    case 'ASSIGNED':
-      return const Color(0xFF3949AB);
-    case 'IN_PROGRESS':
-      return SupervisorTheme.warning;
-    case 'ESCALATED':
-      return SupervisorTheme.danger;
-    case 'RESOLVED':
-      return SupervisorTheme.success;
-    case 'CLOSED':
-      return const Color(0xFF616161);
-    case 'REOPENED':
-      return const Color(0xFFE65100);
-    default:
-      return SupervisorTheme.mutedText;
-  }
-}
+SupervisorTone _toneOf(String? code) => switch (code) {
+      'SUBMITTED' || 'DRAFT' || 'ASSIGNED' => SupervisorTone.running,
+      'IN_PROGRESS' || 'REOPENED' => SupervisorTone.waiting,
+      'ESCALATED' => SupervisorTone.problem,
+      'RESOLVED' => SupervisorTone.done,
+      _ => SupervisorTone.neutral,
+    };
 
 String _fmt(DateTime? d) =>
     d == null ? '—' : DateFormat('dd MMM, hh:mm a').format(d.toLocal());
@@ -51,9 +39,7 @@ const _finalCodes = {'RESOLVED', 'CLOSED', 'REJECTED', 'CANCELLED'};
 /// Coarse "1d 4h" / "22m" label for how long until this ticket escalates to
 /// the next level of the project's staff hierarchy — or, once
 /// [GrievanceTicket.isEscalationOverdue], how long it has been sitting past
-/// that deadline. Null when there is no deadline to show: the ticket is
-/// resolved/closed, or it is already at the top of the hierarchy with nowhere
-/// further to go.
+/// that deadline. Null when there is no deadline to show.
 String? _escalationDueLabel(GrievanceTicket t) {
   final remaining = t.timeToEscalation;
   if (remaining == null) return null;
@@ -70,6 +56,27 @@ String? _escalationDueLabel(GrievanceTicket t) {
   return '${abs.inMinutes}m';
 }
 
+/// "Escalates in 4h" (amber under a day, else neutral) / "Overdue 2h" (red).
+Widget? _slaPill(GrievanceTicket t) {
+  final label = _escalationDueLabel(t);
+  if (label == null) return null;
+  if (t.isEscalationOverdue) {
+    return SPill(
+      label: 'Overdue $label',
+      icon: Icons.warning_amber_rounded,
+      color: SupervisorTheme.danger,
+      soft: SupervisorTheme.dangerSoft,
+    );
+  }
+  final soon = (t.timeToEscalation?.inHours ?? 99) < 24;
+  return SPill(
+    label: 'Escalates in $label',
+    icon: Icons.timer_outlined,
+    color: soon ? SupervisorTheme.warning : SupervisorTheme.mutedText,
+    soft: soon ? SupervisorTheme.warningSoft : SupervisorTheme.surfaceMuted,
+  );
+}
+
 class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
   final _repo = SupervisorGrievanceRepository();
   List<GrievanceTicket> _tickets = [];
@@ -78,7 +85,8 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
   /// Why the last load failed, if it did. A silent catch here meant a
   /// permission denial looked exactly like 'no grievances yet'.
   String? _loadError;
-  bool _busy = false;
+  final Set<String> _busyIds = {};
+  String _query = '';
   String _filter = 'all'; // all | raised | pending | escalated | resolved
   Timer? _poll;
   Set<String> _knownIds = {};
@@ -140,8 +148,21 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
     } catch (_) {}
   }
 
+  bool _matchesQuery(GrievanceTicket t) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return [
+      t.ticketNo,
+      t.title,
+      t.customerName,
+      t.categoryName,
+      t.subcategoryName,
+      t.locationText,
+    ].any((v) => (v ?? '').toLowerCase().contains(q));
+  }
+
   List<GrievanceTicket> get _filtered {
-    return _tickets.where((t) {
+    return _tickets.where(_matchesQuery).where((t) {
       final c = t.statusCode;
       if (_filter == 'raised') return c == 'SUBMITTED' || c == 'DRAFT';
       if (_filter == 'pending') {
@@ -162,136 +183,59 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
   int _count(bool Function(GrievanceTicket) f) => _tickets.where(f).length;
 
   Future<void> _runAction(
+    GrievanceTicket t,
     String label,
     Future<void> Function() fn, {
     VoidCallback? afterSuccess,
   }) async {
-    setState(() => _busy = true);
+    setState(() => _busyIds.add(t.uniqueId));
     try {
       await fn();
       if (!mounted) return;
-      AppFlash.success(context, '$label ✓');
+      AppFlash.success(context, '${t.ticketNo}: $label.');
       afterSuccess?.call();
       await _load();
     } catch (error) {
       if (!mounted) return;
-      AppFlash.error(
-          context, describeRequestFailure(error, fallback: '$label failed'));
+      AppFlash.error(context,
+          friendlyError(error, fallback: 'Could not update ${t.ticketNo}.'));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _busyIds.remove(t.uniqueId));
     }
   }
 
-  Future<String?> _askRemarks(String title, {bool required = false}) async {
-    final ctrl = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final fieldBorder = OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(
-            color: SupervisorTheme.hairline.withValues(alpha: 0.75),
-          ),
-        );
-        return AlertDialog(
-          backgroundColor: SupervisorTheme.surface,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-          contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-          actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          title: Text(
-            title,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: SupervisorTheme.strongText,
-            ),
-          ),
-          content: TextField(
-            controller: ctrl,
-            maxLines: 4,
-            minLines: 4,
-            autofocus: true,
-            cursorColor: SupervisorTheme.accent,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: SupervisorTheme.strongText,
-            ),
-            decoration: InputDecoration(
-              hintText: 'Add a note…',
-              hintStyle: const TextStyle(
-                color: SupervisorTheme.mutedText,
-                fontWeight: FontWeight.w500,
-              ),
-              filled: true,
-              fillColor: SupervisorTheme.surfaceMuted.withValues(alpha: 0.8),
-              contentPadding: const EdgeInsets.all(16),
-              border: fieldBorder,
-              enabledBorder: fieldBorder,
-              focusedBorder: fieldBorder.copyWith(
-                borderSide: const BorderSide(
-                  color: SupervisorTheme.accent,
-                  width: 1.5,
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              style: TextButton.styleFrom(
-                foregroundColor: SupervisorTheme.mutedText,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              ),
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: SupervisorTheme.accent,
-                foregroundColor: Colors.white,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
-              onPressed: () {
-                if (required && ctrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, ctrl.text.trim());
-              },
-              child: const Text(
-                'Confirm',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   void _onStart(GrievanceTicket t) =>
-      _runAction('Started', () => _repo.start(t.uniqueId));
+      _runAction(t, 'work started', () => _repo.start(t.uniqueId));
 
   Future<void> _onEscalate(GrievanceTicket t) async {
-    final reason = await _askRemarks('Escalate ${t.ticketNo}', required: true);
-    if (reason == null) return;
-    _runAction('Escalated', () => _repo.escalate(t.uniqueId, reason));
+    final reason = await SReasonDialog.show(
+      context,
+      title: 'Escalate ${t.ticketNo}?',
+      message: 'It moves to the next level of the staff hierarchy.',
+      label: 'Reason',
+      hint: 'Why does this need escalation?',
+      confirmLabel: 'Escalate',
+      required: true,
+      destructive: true,
+    );
+    if (reason == null || !mounted) return;
+    _runAction(t, 'escalated', () => _repo.escalate(t.uniqueId, reason));
   }
 
   Future<void> _onResolve(GrievanceTicket t) async {
-    final note = await _askRemarks('Resolve ${t.ticketNo}');
-    if (note == null) return;
+    final note = await SReasonDialog.show(
+      context,
+      title: 'Resolve ${t.ticketNo}?',
+      message: 'The citizen is told the grievance is resolved.',
+      label: 'Resolution note',
+      hint: 'What was done?',
+      confirmLabel: 'Resolve',
+      required: false,
+    );
+    if (note == null || !mounted) return;
     _runAction(
-      'Resolved',
+      t,
+      'resolved',
       () => _repo.resolve(t.uniqueId, note),
       afterSuccess: () {
         if (_filter == 'all') _filter = 'pending';
@@ -305,13 +249,8 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
       t = await _repo.fetchTicket(summary.uniqueId);
     } catch (_) {}
     if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    await SSheet.show<void>(
+      context,
       builder: (_) => _SupervisorDetailSheet(ticket: t),
     );
   }
@@ -320,612 +259,349 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: const Text('Grievances'),
+      appBar: const SAppBar(
+        title: 'Grievances',
+        subtitle: 'Citizen complaints for your department',
       ),
-      body: Column(
-        children: [
-          _summaryHeader(),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : RefreshIndicator(
-                    color: SupervisorTheme.accent,
-                    onRefresh: _load,
-                    child: _filtered.isEmpty
-                        ? ListView(
-                            children: [
-                              const SizedBox(height: 140),
-                              Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 32,
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      if (_loadError != null)
-                                        Icon(
-                                          Icons.lock_outline_rounded,
-                                          color: SupervisorTheme.mutedText,
-                                          size: 32,
-                                        ),
-                                      if (_loadError != null)
-                                        const SizedBox(height: 12),
-                                      Text(
-                                        _loadError ?? 'No grievance',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: SupervisorTheme.mutedText,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : ListView.separated(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: _filtered.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(height: 12),
-                            itemBuilder: (_, i) => _card(_filtered[i]),
-                          ),
-                  ),
-          ),
-        ],
-      ),
+      body: _loading
+          ? const SLoading()
+          : RefreshIndicator(
+              color: SupervisorTheme.accent,
+              onRefresh: _load,
+              child: _list(),
+            ),
     );
   }
 
-  Widget _summaryHeader() {
-    final cards = [
-      _GrievanceSummaryCardData(
-        key: 'raised',
-        label: 'Raised',
-        count: _count(
-            (t) => t.statusCode == 'SUBMITTED' || t.statusCode == 'DRAFT'),
-        icon: Icons.notifications_active_outlined,
-        color: const Color(0xFF2563EB),
-      ),
-      _GrievanceSummaryCardData(
-        key: 'pending',
-        label: 'Pending',
-        count: _count(
-          (t) => t.statusCode == 'ASSIGNED' || t.statusCode == 'IN_PROGRESS',
-        ),
-        icon: Icons.timelapse_rounded,
-        color: SupervisorTheme.warning,
-      ),
-      _GrievanceSummaryCardData(
-        key: 'resolved',
-        label: 'Resolved',
-        count: _count((t) => _finalCodes.contains(t.statusCode)),
-        icon: Icons.check_circle_outline_rounded,
-        color: SupervisorTheme.success,
-      ),
-      _GrievanceSummaryCardData(
-        key: 'escalated',
-        label: 'Escalated',
-        count: _count(
-          (t) =>
-              t.statusCode == 'ESCALATED' ||
-              (t.isEscalated && !_finalCodes.contains(t.statusCode)),
-        ),
-        icon: Icons.trending_up_rounded,
-        color: SupervisorTheme.danger,
-      ),
-    ];
-
-    return Container(
-      color: SupervisorTheme.surface,
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: cards.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1.9,
+  Widget _list() {
+    final shown = _filtered;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(
+          16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+      children: [
+        if (_loadError != null && _tickets.isEmpty)
+          SCard(
+            child: SEmpty.error(
+              title: 'Could not load grievances',
+              message: _loadError,
+              onAction: () => _load(initial: true),
             ),
-            itemBuilder: (_, i) => _summaryCard(cards[i]),
+          )
+        else ...[
+          if (_loadError != null) ...[
+            SBanner(
+              tone: SupervisorTone.waiting,
+              message: _loadError!,
+              actionLabel: 'Retry',
+              onAction: _load,
+            ),
+            const SizedBox(height: 12),
+          ],
+          _summary(),
+          const SizedBox(height: 12),
+          SSearchField(
+            hint: 'Search ticket, citizen, category…',
+            initialValue: _query,
+            onChanged: (v) => setState(() => _query = v),
           ),
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => setState(() => _filter = 'all'),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: _filter == 'all'
-                      ? SupervisorTheme.accent.withValues(alpha: 0.10)
-                      : SupervisorTheme.surfaceMuted,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: _filter == 'all'
-                        ? SupervisorTheme.accent.withValues(alpha: 0.28)
-                        : SupervisorTheme.hairline.withValues(alpha: 0.32),
-                  ),
-                ),
-                child: Text(
-                  'View all (${_tickets.length})',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: _filter == 'all'
-                        ? SupervisorTheme.accent
-                        : SupervisorTheme.strongText,
-                  ),
-                ),
+          const SizedBox(height: 12),
+          SSectionHeader(
+            title: switch (_filter) {
+              'raised' => 'Raised',
+              'pending' => 'In progress',
+              'escalated' => 'Escalated',
+              'resolved' => 'Resolved',
+              _ => 'All tickets',
+            },
+            count: shown.length,
+            actionLabel: _filter == 'all' ? null : 'Show all',
+            onAction:
+                _filter == 'all' ? null : () => setState(() => _filter = 'all'),
+          ),
+          if (shown.isEmpty)
+            SCard(
+              child: SEmpty(
+                icon: Icons.support_agent_rounded,
+                tone: _query.isEmpty && _filter != 'resolved'
+                    ? SupervisorTone.done
+                    : null,
+                title: _query.isNotEmpty
+                    ? 'No tickets match "$_query"'
+                    : 'No grievances here',
+                message: _query.isNotEmpty
+                    ? 'Try a ticket number, citizen name or category.'
+                    : null,
               ),
-            ),
-          ),
+            )
+          else
+            for (final t in shown)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _card(t),
+              ),
         ],
-      ),
+      ],
     );
   }
 
-  Widget _summaryCard(_GrievanceSummaryCardData card) {
-    final selected = _filter == card.key;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: () => setState(() => _filter = card.key),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: selected
-                ? card.color.withValues(alpha: 0.12)
-                : SupervisorTheme.background,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: selected
-                  ? card.color.withValues(alpha: 0.34)
-                  : SupervisorTheme.hairline.withValues(alpha: 0.30),
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: card.color.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(card.icon, size: 16, color: card.color),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      card.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color:
-                            selected ? card.color : SupervisorTheme.mutedText,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '${card.count}',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+  Widget _summary() {
+    Widget tile(String key, String label, int n, Color color, IconData icon) =>
+        SStatTile(
+          value: '$n',
+          label: label,
+          color: color,
+          icon: icon,
+          selected: _filter == key,
+          onTap: () => setState(() => _filter = _filter == key ? 'all' : key),
+        );
+    return Column(
+      children: [
+        SStatRow(children: [
+          tile(
+              'raised',
+              'Raised',
+              _count((t) =>
+                  t.statusCode == 'SUBMITTED' || t.statusCode == 'DRAFT'),
+              SupervisorTheme.info,
+              Icons.notifications_active_outlined),
+          tile(
+              'pending',
+              'In progress',
+              _count((t) =>
+                  t.statusCode == 'ASSIGNED' || t.statusCode == 'IN_PROGRESS'),
+              SupervisorTheme.warning,
+              Icons.timelapse_rounded),
+        ]),
+        const SizedBox(height: 8),
+        SStatRow(children: [
+          tile(
+              'escalated',
+              'Escalated',
+              _count((t) =>
+                  t.statusCode == 'ESCALATED' ||
+                  (t.isEscalated && !_finalCodes.contains(t.statusCode))),
+              SupervisorTheme.danger,
+              Icons.trending_up_rounded),
+          tile(
+              'resolved',
+              'Resolved',
+              _count((t) => _finalCodes.contains(t.statusCode)),
+              SupervisorTheme.success,
+              Icons.check_circle_outline_rounded),
+        ]),
+      ],
     );
   }
 
   Widget _card(GrievanceTicket t) {
-    final sc = _statusColor(t.statusCode);
+    final tone = _toneOf(t.statusCode);
     final isFinal = _finalCodes.contains(t.statusCode);
     final isStarted = t.statusCode == 'IN_PROGRESS';
-    final showStart = !isFinal && !isStarted;
-    final showEscalate = !isFinal;
-    final showResolve = !isFinal;
+    final busy = _busyIds.contains(t.uniqueId);
+    final sla = isFinal ? null : _slaPill(t);
+    final category = [t.categoryName, t.subcategoryName]
+        .where((v) => (v ?? '').trim().isNotEmpty)
+        .join(' › ');
 
-    return Container(
-      decoration: BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border(left: BorderSide(color: sc, width: 4)),
-        boxShadow: SupervisorTheme.softShadow,
-      ),
-      padding: const EdgeInsets.all(14),
+    return SCard(
+      edgeColor: t.isEscalationOverdue && !isFinal
+          ? SupervisorTheme.danger
+          : tone.color,
+      onTap: () => _openDetail(t),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      t.ticketNo,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                    ),
-                    if ((t.title ?? '').isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        t.title!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          height: 1.2,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ],
+              Text(t.ticketNo,
+                  style: SupervisorText.label.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: SupervisorTheme.mutedText)),
+              const Spacer(),
+              if (t.priorityCode != null) ...[
+                SPill(
+                  label: t.priorityCode!,
+                  color: SupervisorTheme.strongText,
+                  soft: SupervisorTheme.surfaceMuted,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (t.priorityCode != null) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: SupervisorTheme.strongText,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        t.priorityCode!,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                  ],
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: sc.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      t.statusName ?? t.statusCode ?? '-',
-                      style: TextStyle(
-                        color: sc,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
+                const SizedBox(width: 6),
+              ],
+              SPill(
+                label: t.statusName ?? t.statusCode ?? '—',
+                color: tone.color,
+                soft: tone.soft,
+                dot: true,
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          Text(
+            (t.title ?? '').isNotEmpty ? t.title! : 'Grievance',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: SupervisorText.heading.copyWith(fontSize: 17),
+          ),
+          if (category.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(category, style: SupervisorText.caption.copyWith(fontSize: 14)),
+          ],
           const SizedBox(height: 10),
-          _meta(
-            Icons.folder_outlined,
-            '${t.categoryName ?? '-'}${t.subcategoryName != null ? ' › ${t.subcategoryName}' : ''}',
-          ),
-          if (t.handlerName != null)
-            _meta(Icons.engineering_outlined, t.handlerName!),
-          if (_escalationDueLabel(t) != null)
-            _meta(
-              t.isEscalationOverdue
-                  ? Icons.warning_amber_rounded
-                  : Icons.timer_outlined,
-              t.isEscalationOverdue
-                  ? 'Escalation overdue by ${_escalationDueLabel(t)}'
-                  : 'Escalates in ${_escalationDueLabel(t)}',
-              color: t.isEscalationOverdue ? SupervisorTheme.danger : null,
-            ),
-          if ((t.locationText ?? '').isNotEmpty)
-            _meta(Icons.place_outlined, t.locationText!),
-          _meta(Icons.schedule, _fmt(t.createdAt)),
-          const Divider(height: 20),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              if (showStart)
-                _actionBtn(
-                  label: 'Start work',
-                  icon: Icons.play_arrow_rounded,
-                  color: SupervisorTheme.warning,
-                  onTap: () => _onStart(t),
-                ),
-              if (showEscalate)
-                _actionBtn(
-                  label: 'Escalate',
-                  icon: Icons.trending_up_rounded,
-                  color: SupervisorTheme.danger,
-                  onTap: () => _onEscalate(t),
-                ),
-              if (showResolve)
-                _actionBtn(
-                  label: 'Resolve',
-                  icon: Icons.check_circle_rounded,
-                  color: SupervisorTheme.success,
-                  onTap: () => _onResolve(t),
-                ),
-              TextButton.icon(
-                onPressed: () => _openDetail(t),
-                icon: const Icon(Icons.visibility_outlined, size: 18),
-                label: const Text('Details'),
-              ),
-              if (isStarted)
-                Padding(
-                  padding: const EdgeInsets.only(left: 2),
-                  child: Text(
-                    'Work started',
-                    style: TextStyle(
-                      color: SupervisorTheme.mutedText,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
+              if (sla != null) sla,
+              if (t.handlerName != null)
+                SInfoChip(icon: Icons.engineering_outlined, label: t.handlerName!),
+              if ((t.locationText ?? '').isNotEmpty)
+                SInfoChip(icon: Icons.place_outlined, label: t.locationText!),
+              SInfoChip(icon: Icons.schedule_rounded, label: _fmt(t.createdAt)),
             ],
           ),
+          if (!isFinal) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1, color: SupervisorTheme.hairline),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (!isStarted) ...[
+                  Expanded(
+                    child: SSecondaryButton(
+                      label: 'Start',
+                      icon: Icons.play_arrow_rounded,
+                      expand: true,
+                      onPressed: busy ? null : () => _onStart(t),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: SSecondaryButton(
+                    label: 'Escalate',
+                    icon: Icons.trending_up_rounded,
+                    color: SupervisorTheme.danger,
+                    expand: true,
+                    onPressed: busy ? null : () => _onEscalate(t),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SPrimaryButton(
+                    label: 'Resolve',
+                    icon: Icons.check_rounded,
+                    color: SupervisorTheme.success,
+                    expand: true,
+                    busy: busy,
+                    onPressed: busy ? null : () => _onResolve(t),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
-
-  Widget _meta(IconData icon, String text, {Color? color}) => Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Row(
-          children: [
-            Icon(icon, size: 15, color: color ?? SupervisorTheme.mutedText),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                text,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: color ?? SupervisorTheme.mutedText,
-                  fontWeight:
-                      color == null ? FontWeight.normal : FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _actionBtn({
-    required String label,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onTap,
-  }) =>
-      OutlinedButton(
-        onPressed: _busy ? null : onTap,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: color,
-          side: BorderSide(color: color.withValues(alpha: 0.5)),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          minimumSize: const Size(0, 40),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
-      );
-}
-
-class _GrievanceSummaryCardData {
-  const _GrievanceSummaryCardData({
-    required this.key,
-    required this.label,
-    required this.count,
-    required this.icon,
-    required this.color,
-  });
-
-  final String key;
-  final String label;
-  final int count;
-  final IconData icon;
-  final Color color;
 }
 
 class _SupervisorDetailSheet extends StatelessWidget {
-  final GrievanceTicket ticket;
   const _SupervisorDetailSheet({required this.ticket});
+
+  final GrievanceTicket ticket;
 
   @override
   Widget build(BuildContext context) {
-    final sc = _statusColor(ticket.statusCode);
-    return DraggableScrollableSheet(
-      initialChildSize: 0.7,
-      minChildSize: 0.4,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, controller) => ListView(
-        controller: controller,
-        padding: const EdgeInsets.all(20),
+    final t = ticket;
+    final tone = _toneOf(t.statusCode);
+    final isFinal = _finalCodes.contains(t.statusCode);
+    final sla = isFinal ? null : _slaPill(t);
+    final phone = (t.waPhone ?? '').trim();
+    return SSheet(
+      title: (t.title ?? '').isNotEmpty ? t.title! : t.ticketNo,
+      subtitle: (t.title ?? '').isNotEmpty ? t.ticketNo : null,
+      headerTrailing: SPill(
+        label: t.statusName ?? t.statusCode ?? '—',
+        color: tone.color,
+        soft: tone.soft,
+        dot: true,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  ticket.ticketNo,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: sc.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  ticket.statusName ?? ticket.statusCode ?? '-',
-                  style: TextStyle(
-                    color: sc,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _kv(
-            'Category',
-            '${ticket.categoryName ?? '-'}${ticket.subcategoryName != null ? ' › ${ticket.subcategoryName}' : ''}',
-          ),
-          _kv('Priority', ticket.priorityCode ?? '-'),
-          _kv('Assigned to', ticket.assignedStaffName ?? 'Unassigned'),
-          if (ticket.escalationLevelName != null)
-            _kv('Current level', ticket.escalationLevelName!),
-          if (ticket.isEscalated)
-            _kv(
-              'Escalated to',
-              ticket.escalatedToStaffName ?? 'Next level up',
-            ),
-          if (_escalationDueLabel(ticket) != null)
-            _kv(
-              ticket.isEscalationOverdue
-                  ? 'Escalation overdue'
-                  : 'Escalates in',
-              _escalationDueLabel(ticket)!,
-            ),
-          if ((ticket.customerName ?? '').isNotEmpty)
-            _kv('Citizen', ticket.customerName!),
-          if ((ticket.waPhone ?? '').isNotEmpty)
-            _kv('Contact', ticket.waPhone!),
-          if ((ticket.locationText ?? '').isNotEmpty)
-            _kv('Location', ticket.locationText!),
-          _kv('Raised on', _fmt(ticket.createdAt)),
-          if ((ticket.description ?? '').isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text(
-              'Description',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(ticket.description!),
+          if (sla != null) ...[
+            Align(alignment: Alignment.centerLeft, child: sla),
+            const SizedBox(height: 10),
           ],
-          const SizedBox(height: 20),
-          const Text(
-            'Progress timeline',
-            style: TextStyle(fontWeight: FontWeight.w700),
+          if ((t.customerName ?? '').isNotEmpty || phone.isNotEmpty)
+            SCard(
+              color: SupervisorTheme.surfaceMuted,
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+              child: SPersonRow(
+                name: (t.customerName ?? '').isNotEmpty
+                    ? t.customerName!
+                    : 'Citizen',
+                subtitle: phone.isEmpty ? 'No phone on file' : phone,
+                phone: phone.isEmpty ? null : phone,
+                dense: true,
+              ),
+            ),
+          const SizedBox(height: 8),
+          SKeyValueRow(
+            icon: Icons.folder_outlined,
+            label: 'Category',
+            value: [t.categoryName, t.subcategoryName]
+                .where((v) => (v ?? '').trim().isNotEmpty)
+                .join(' › '),
           ),
-          const SizedBox(height: 10),
-          if (ticket.timeline.isEmpty)
-            Text(
-              'No updates yet.',
-              style: TextStyle(color: SupervisorTheme.mutedText),
-            )
+          SKeyValueRow(
+              icon: Icons.flag_outlined,
+              label: 'Priority',
+              value: t.priorityCode ?? '—'),
+          SKeyValueRow(
+              icon: Icons.engineering_outlined,
+              label: 'Assigned to',
+              value: t.assignedStaffName ?? 'Unassigned'),
+          if (t.escalationLevelName != null)
+            SKeyValueRow(
+                icon: Icons.layers_outlined,
+                label: 'Current level',
+                value: t.escalationLevelName!),
+          if (t.isEscalated)
+            SKeyValueRow(
+                icon: Icons.trending_up_rounded,
+                label: 'Escalated to',
+                valueColor: SupervisorTheme.danger,
+                value: t.escalatedToStaffName ?? 'Next level up'),
+          if ((t.locationText ?? '').isNotEmpty)
+            SKeyValueRow(
+                icon: Icons.place_outlined,
+                label: 'Location',
+                value: t.locationText!),
+          SKeyValueRow(
+              icon: Icons.schedule_rounded,
+              label: 'Raised on',
+              value: _fmt(t.createdAt)),
+          if ((t.description ?? '').isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const SSectionHeader(title: 'Description'),
+            Text(t.description!, style: SupervisorText.body),
+          ],
+          const SizedBox(height: 16),
+          SSectionHeader(
+              title: 'Progress', count: t.timeline.isEmpty ? null : t.timeline.length),
+          if (t.timeline.isEmpty)
+            Text('No updates yet.', style: SupervisorText.caption)
           else
-            ...ticket.timeline.map(_tile),
-          const SizedBox(height: 24),
+            for (final (i, e) in t.timeline.indexed)
+              _tile(e, last: i == t.timeline.length - 1),
         ],
       ),
     );
   }
 
-  Widget _kv(String k, String v) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 110,
-              child: Text(
-                k,
-                style: TextStyle(
-                  color: SupervisorTheme.mutedText,
-                  fontSize: 13,
-                ),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                v,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13.5,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _tile(GrievanceTimelineEvent e) {
-    final sc = _statusColor(e.statusCode);
+  Widget _tile(GrievanceTimelineEvent e, {required bool last}) {
+    final tone = _toneOf(e.statusCode);
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -933,34 +609,36 @@ class _SupervisorDetailSheet extends StatelessWidget {
           Column(
             children: [
               Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(color: sc, shape: BoxShape.circle),
+                width: 14,
+                height: 14,
+                margin: const EdgeInsets.only(top: 3),
+                decoration: BoxDecoration(
+                  color: tone.soft,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: tone.color, width: 3),
+                ),
               ),
-              Expanded(child: Container(width: 2, color: Colors.grey.shade200)),
+              if (!last)
+                Expanded(
+                    child: Container(
+                        width: 2, color: SupervisorTheme.hairline)),
             ],
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.only(bottom: 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     e.statusName.isNotEmpty ? e.statusName : e.statusCode,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    style: SupervisorText.label
+                        .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
                   if ((e.remarks ?? '').isNotEmpty)
-                    Text(e.remarks!,
-                        style: const TextStyle(fontSize: 13.5, height: 1.25)),
-                  Text(
-                    _fmt(e.at),
-                    style: TextStyle(
-                      color: SupervisorTheme.mutedText,
-                      fontSize: 12,
-                    ),
-                  ),
+                    Text(e.remarks!, style: SupervisorText.body.copyWith(fontSize: 15)),
+                  Text(_fmt(e.at), style: SupervisorText.caption),
                 ],
               ),
             ),

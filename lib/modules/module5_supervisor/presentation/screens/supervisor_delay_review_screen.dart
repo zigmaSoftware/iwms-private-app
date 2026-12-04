@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'package:iwms_private_app/data/repositories/trip_delay_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/core/ui/app_flash.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_photo_viewer.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_state_views.dart';
 
 /// One driver-reported delay: the evidence photo, what happened, and the
 /// supervisor's response — Acknowledge (seen, trip carries on) and Resolve
@@ -59,7 +59,8 @@ class _SupervisorDelayReviewScreenState
       if (mounted) setState(() => _report = report);
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error =
+            friendlyError(e, fallback: 'Could not load this delay report.'));
       }
     }
   }
@@ -74,12 +75,12 @@ class _SupervisorDelayReviewScreenState
       _changed = true;
       _remarks.clear();
       setState(() => _report = report);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(resolve ? 'Delay resolved.' : 'Delay acknowledged.')));
+      AppFlash.success(
+          context, resolve ? 'Delay resolved.' : 'Delay acknowledged.');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      AppFlash.error(context,
+          friendlyError(e, fallback: 'Could not update the delay report.'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -87,6 +88,7 @@ class _SupervisorDelayReviewScreenState
 
   @override
   Widget build(BuildContext context) {
+    final r = _report;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -94,169 +96,198 @@ class _SupervisorDelayReviewScreenState
       },
       child: Scaffold(
         backgroundColor: SupervisorTheme.background,
-        appBar: AppBar(
-          backgroundColor: SupervisorTheme.primary,
-          foregroundColor: Colors.white,
-          title: const Text('Driver delay'),
+        appBar: SAppBar(
+          title: 'Driver delay',
+          subtitle: r == null || r.vehicleNo.isEmpty ? null : r.vehicleNo,
         ),
         body: _body(),
+        bottomNavigationBar: r == null || r.isResolved || _error != null
+            ? null
+            : _actionBar(r),
       ),
+    );
+  }
+
+  Widget _actionBar(TripDelayReport r) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: SupervisorTheme.surface,
+        border: Border(top: BorderSide(color: SupervisorTheme.hairline)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+          16, 12, 16, 12 + MediaQuery.viewPaddingOf(context).bottom),
+      child: Row(children: [
+        if (r.isReported) ...[
+          Expanded(
+            child: SSecondaryButton(
+              label: 'Acknowledge',
+              icon: Icons.visibility_outlined,
+              expand: true,
+              onPressed: _busy ? null : () => _act(false),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: SPrimaryButton(
+            label: 'Mark resolved',
+            icon: Icons.check_circle_outline_rounded,
+            color: SupervisorTheme.success,
+            expand: true,
+            busy: _busy,
+            onPressed: _busy ? null : () => _act(true),
+          ),
+        ),
+      ]),
     );
   }
 
   Widget _body() {
     if (_error != null) {
-      return SupervisorErrorView(message: _error!, onRetry: _load);
+      return Center(child: SEmpty.error(message: _error!, onAction: _load));
     }
     final r = _report;
-    if (r == null) return const SupervisorLoadingView();
-    final (statusColor, statusText) = r.isResolved
-        ? (SupervisorTheme.success, 'Resolved')
+    if (r == null) return const SLoading();
+    final (tone, statusText) = r.isResolved
+        ? (SupervisorTone.done, 'Resolved')
         : r.isReported
-            ? (SupervisorTheme.warning, 'Awaiting your response')
-            : (SupervisorTheme.info, 'Acknowledged');
+            ? (SupervisorTone.waiting, 'Awaiting your response')
+            : (SupervisorTone.running, 'Acknowledged');
     final when = r.reportedAt == null
         ? ''
         : DateFormat('d MMM, HH:mm').format(r.reportedAt!);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
-        if (r.imageUrl != null)
+        if (r.imageUrl != null) ...[
           Semantics(
             button: true,
             label: 'View evidence photo',
             child: GestureDetector(
               onTap: () => showSupervisorPhoto(context, r.imageUrl!),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: SupervisorTheme.cardRadius,
                 child: AspectRatio(
                   aspectRatio: 4 / 3,
-                  child: Image.network(
-                    r.imageUrl!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: SupervisorTheme.surfaceMuted,
-                      child: const Icon(Icons.broken_image_outlined,
-                          color: SupervisorTheme.mutedText),
-                    ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(
+                        r.imageUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: SupervisorTheme.surfaceMuted,
+                          child: const Icon(Icons.broken_image_outlined,
+                              size: 40, color: SupervisorTheme.mutedText),
+                        ),
+                      ),
+                      Positioned(
+                        right: 10,
+                        bottom: 10,
+                        child: SPill(
+                          label: 'Tap to enlarge',
+                          icon: Icons.zoom_out_map_rounded,
+                          color: Colors.white,
+                          soft: Colors.black.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-        const SizedBox(height: 16),
-        Row(children: [
-          Expanded(
-            child: Text(r.reason,
-                style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText)),
+          const SizedBox(height: 16),
+        ],
+        SCard(
+          edgeColor: tone.color,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                        r.reason.isEmpty ? 'Delay reported' : r.reason,
+                        style: SupervisorText.title.copyWith(fontSize: 20)),
+                  ),
+                  const SizedBox(width: 8),
+                  SPill(
+                      label: statusText,
+                      icon: tone.icon,
+                      color: tone.color,
+                      soft: tone.soft),
+                ],
+              ),
+              if (r.reportedBy.isNotEmpty || when.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (r.reportedBy.isNotEmpty) r.reportedBy,
+                    if (when.isNotEmpty) when,
+                  ].join(' · '),
+                  style: SupervisorText.caption.copyWith(fontSize: 14),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (r.estimatedMinutes != null)
+                SKeyValueRow(
+                    icon: Icons.timer_outlined,
+                    label: 'Expected delay',
+                    value: 'About ${r.estimatedMinutes} min'),
+              if (r.vehicleNo.isNotEmpty)
+                SKeyValueRow(
+                    icon: Icons.local_shipping_outlined,
+                    label: 'Vehicle',
+                    value: r.vehicleNo),
+              if (r.location.isNotEmpty)
+                SKeyValueRow(
+                    icon: Icons.place_outlined,
+                    label: 'Location',
+                    value: r.location),
+            ],
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: Text(statusText,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: statusColor)),
-          ),
-        ]),
-        const SizedBox(height: 4),
-        Text(
-          [
-            if (r.reportedBy.isNotEmpty) r.reportedBy,
-            if (when.isNotEmpty) when,
-          ].join(' · '),
-          style:
-              const TextStyle(fontSize: 13, color: SupervisorTheme.mutedText),
         ),
-        const SizedBox(height: 16),
-        if (r.remarks.isNotEmpty)
-          _Fact(icon: Icons.chat_bubble_outline_rounded, text: r.remarks),
-        if (r.estimatedMinutes != null)
-          _Fact(
-              icon: Icons.timer_outlined,
-              text: 'About ${r.estimatedMinutes} min delay'),
-        if (r.vehicleNo.isNotEmpty)
-          _Fact(icon: Icons.local_shipping_outlined, text: r.vehicleNo),
-        if (r.location.isNotEmpty)
-          _Fact(icon: Icons.place_outlined, text: r.location),
-        if (r.supervisorRemarks.isNotEmpty)
-          _Fact(
-              icon: Icons.reply_rounded,
-              text: 'Your note: ${r.supervisorRemarks}'),
-        if (!r.isResolved) ...[
+        if (r.remarks.isNotEmpty) ...[
           const SizedBox(height: 12),
+          SBanner(
+            tone: SupervisorTone.neutral,
+            icon: Icons.format_quote_rounded,
+            title: 'Driver says',
+            message: r.remarks,
+          ),
+        ],
+        if (r.supervisorRemarks.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SBanner(
+            tone: SupervisorTone.running,
+            icon: Icons.reply_rounded,
+            title: 'Your note',
+            message: r.supervisorRemarks,
+          ),
+        ],
+        if (!r.isResolved) ...[
+          const SizedBox(height: 16),
+          const SSectionHeader(title: 'Reply'),
           TextField(
             controller: _remarks,
-            maxLines: 2,
+            maxLines: 3,
+            minLines: 2,
             maxLength: 500,
+            enabled: !_busy,
             style: SupervisorTheme.inputTextStyle,
             decoration: SupervisorTheme.inputDecoration(
                 'Note for the driver (optional)'),
           ),
-          const SizedBox(height: 8),
-          Row(children: [
-            if (r.isReported) ...[
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _busy ? null : () => _act(false),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: const Text('Acknowledge'),
-                ),
-              ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: FilledButton(
-                onPressed: _busy ? null : () => _act(true),
-                style: FilledButton.styleFrom(
-                  backgroundColor: SupervisorTheme.success,
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
-                ),
-                child: _busy
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Text('Mark resolved'),
-              ),
-            ),
-          ]),
+        ] else ...[
+          const SizedBox(height: 16),
+          const SBanner(
+            tone: SupervisorTone.done,
+            message: 'This delay is resolved. No further action needed.',
+          ),
         ],
       ],
     );
   }
-}
-
-class _Fact extends StatelessWidget {
-  const _Fact({required this.icon, required this.text});
-
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 18, color: SupervisorTheme.mutedText),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(text,
-                style: const TextStyle(
-                    fontSize: 14, color: SupervisorTheme.strongText)),
-          ),
-        ]),
-      );
 }

@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:iwms_private_app/data/models/trip_retrip_models.dart';
 import 'package:iwms_private_app/data/repositories/trip_retrip_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_retrip_review_screen.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_state_views.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// Re-Trip requests awaiting (or already given) this supervisor's decision —
 /// raised when a driver ends a trip early with stops still pending (see
@@ -35,6 +34,9 @@ class _SupervisorRetripRequestsScreenState
   String? _error;
   List<TripRetripRequest> _requests = const [];
   Timer? _deadlineTimer;
+
+  /// '' = all; otherwise Pending / Approved / Rejected / Expired.
+  String _status = 'Pending';
 
   @override
   void initState() {
@@ -66,7 +68,7 @@ class _SupervisorRetripRequestsScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = friendlyError(e, fallback: 'Could not load re-trip requests.');
         _loading = false;
       });
     }
@@ -81,39 +83,64 @@ class _SupervisorRetripRequestsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: const Text('Re-Trip requests'),
+      appBar: const SAppBar(
+        title: 'Re-trip requests',
+        subtitle: 'Drivers asking to finish a route on another trip',
       ),
       body: _body(),
     );
   }
 
+  int _count(String status) => status.isEmpty
+      ? _requests.length
+      : _requests
+          .where((r) => r.status.toLowerCase() == status.toLowerCase())
+          .length;
+
   Widget _body() {
-    if (_loading) return const SupervisorLoadingView();
+    if (_loading) return const SLoading();
     if (_error != null) {
-      return SupervisorErrorView(message: _error!, onRetry: _load);
+      return Center(child: SEmpty.error(message: _error!, onAction: _load));
     }
-    if (_requests.isEmpty) {
-      return SupervisorEmptyView(
-        message: 'No Re-Trip requests.',
-        icon: Icons.published_with_changes_rounded,
-        onRefresh: _load,
-      );
-    }
+    final shown = _status.isEmpty
+        ? _requests
+        : _requests
+            .where((r) => r.status.toLowerCase() == _status.toLowerCase())
+            .toList();
     return RefreshIndicator(
       color: SupervisorTheme.accent,
       onRefresh: _load,
-      child: ListView.separated(
+      child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-        itemCount: _requests.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (_, i) => _RetripCard(
-          request: _requests[i],
-          onTap: () => _openReview(_requests[i]),
-        ),
+        padding: EdgeInsets.fromLTRB(
+            16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+        children: [
+          SFilterChips<String>(
+            selected: _status,
+            onChanged: (v) => setState(() => _status = v),
+            segments: [
+              for (final st in const ['Pending', 'Approved', 'Rejected', 'Expired', ''])
+                SSegment(st, st.isEmpty ? 'All' : st, count: _count(st)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (shown.isEmpty)
+            SCard(
+              child: SEmpty(
+                icon: Icons.published_with_changes_rounded,
+                title: _status == 'Pending'
+                    ? 'No re-trip requests waiting'
+                    : 'No re-trip requests here',
+                tone: _status == 'Pending' ? SupervisorTone.done : null,
+              ),
+            )
+          else
+            for (final r in shown)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _RetripCard(request: r, onTap: () => _openReview(r)),
+              ),
+        ],
       ),
     );
   }
@@ -125,138 +152,83 @@ class _RetripCard extends StatelessWidget {
   final TripRetripRequest request;
   final VoidCallback onTap;
 
-  Color get _statusColor {
-    switch (request.status.toUpperCase()) {
-      case 'APPROVED':
-        return SupervisorTheme.success;
-      case 'REJECTED':
-        return SupervisorTheme.danger;
-      case 'EXPIRED':
-        return SupervisorTheme.mutedText;
-      default:
-        return SupervisorTheme.warning;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: SupervisorTheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: SupervisorTheme.hairline),
-            boxShadow: SupervisorTheme.softShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final r = request;
+    final tone = SupervisorStatuses.toneOf(r.status);
+    final expired = r.isExpired || r.isLocallyExpired;
+    return SCard(
+      onTap: onTap,
+      edgeColor: tone.color,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(Icons.published_with_changes_rounded,
-                      color: SupervisorTheme.warning, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      request.vehicleNo.isEmpty
-                          ? request.assignmentUniqueId
-                          : request.vehicleNo,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: SupervisorTheme.strongText,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _statusColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(
-                          color: _statusColor.withValues(alpha: 0.4)),
-                    ),
-                    child: Text(
-                      request.status.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: _statusColor,
-                      ),
-                    ),
-                  ),
-                ],
+              Expanded(
+                child: Text(
+                  r.areaName.isEmpty ? r.assignmentUniqueId : r.areaName,
+                  style: SupervisorText.heading.copyWith(fontSize: 17),
+                ),
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Reason: ${request.reason}',
-                style: const TextStyle(
-                    fontSize: 12.5, color: SupervisorTheme.mutedText),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${request.areaName} — ${request.pendingTotal} stop(s) left',
-                style: const TextStyle(
-                    fontSize: 12.5, color: SupervisorTheme.mutedText),
-              ),
-              if (request.expiryLabel().isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Text(
-                  request.expiryLabel(),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: request.isExpired || request.isLocallyExpired
-                        ? SupervisorTheme.danger
-                        : SupervisorTheme.warning,
-                  ),
-                ),
-              ],
-              if (request.requestedByName.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Requested by: ${request.requestedByName}',
-                  style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: SupervisorTheme.strongText),
-                ),
-              ],
-              if (!request.isPending && request.reviewRemarks.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Remarks: ${request.reviewRemarks}',
-                  style: const TextStyle(
-                      fontSize: 12, color: SupervisorTheme.danger),
-                ),
-              ],
-              if (request.isPending) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(Icons.arrow_forward_rounded,
-                        size: 14, color: SupervisorTheme.accent),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Tap to review',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: SupervisorTheme.accent,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              SStatusPill(r.status),
             ],
           ),
-        ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (r.vehicleNo.isNotEmpty) SPlateChip(r.vehicleNo),
+              SInfoChip(
+                  icon: Icons.place_outlined,
+                  label: '${r.pendingTotal} stop${r.pendingTotal == 1 ? '' : 's'} left'),
+              if (r.isPending && r.expiryLabel().isNotEmpty)
+                SPill(
+                  label: r.expiryLabel(),
+                  icon: Icons.timer_outlined,
+                  color: expired
+                      ? SupervisorTheme.danger
+                      : SupervisorTheme.warning,
+                  soft: expired
+                      ? SupervisorTheme.dangerSoft
+                      : SupervisorTheme.warningSoft,
+                ),
+            ],
+          ),
+          if (r.reason.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('“${r.reason}”',
+                style: SupervisorText.body.copyWith(fontSize: 15)),
+          ],
+          if (r.requestedByName.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Requested by ${r.requestedByName}',
+                style: SupervisorText.caption),
+          ],
+          if (!r.isPending && r.reviewRemarks.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Remarks: ${r.reviewRemarks}',
+                style: SupervisorText.caption
+                    .copyWith(color: SupervisorTheme.strongText)),
+          ],
+          if (r.isPending) ...[
+            const SizedBox(height: 10),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Text('Review',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: SupervisorTheme.accent)),
+                Icon(Icons.chevron_right_rounded,
+                    color: SupervisorTheme.accent),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
