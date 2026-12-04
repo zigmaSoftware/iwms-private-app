@@ -20,6 +20,7 @@ import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_history_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_households_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_inbox_screen.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_notification_router.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_retrip_review_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_staff_attendance_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_staff_screen.dart';
@@ -107,7 +108,19 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
 
   Future<void> _openNotifications() async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const StaffNotificationsScreen()),
+      MaterialPageRoute(
+        builder: (_) => StaffNotificationsScreen(
+          onOpen: (ctx, n) {
+            final bloc = context.read<SupervisorBloc>();
+            return openSupervisorNotification(
+              ctx,
+              n,
+              assignments: bloc.state.assignments,
+              onChanged: bloc.refresh,
+            );
+          },
+        ),
+      ),
     );
     _loadUnreadNotificationCount();
   }

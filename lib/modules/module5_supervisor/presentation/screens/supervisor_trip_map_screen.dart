@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -5,7 +7,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:iwms_private_app/core/api_config.dart';
 import 'package:iwms_private_app/core/network/authorized_dio.dart';
 import 'package:iwms_private_app/core/map/map_style.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:intl/intl.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// A read-only route map for a single daily trip assignment: draws the ORS
 /// route line, the ordered collection points (collected vs remaining), and the
@@ -57,6 +60,13 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
   int _total = 0;
   int _completed = 0;
 
+  /// The tracking call failed on the last load — the map may be missing the
+  /// route and stops, so say so instead of showing a silently empty map.
+  bool _trackingFailed = false;
+  bool _refreshing = false;
+  DateTime? _updatedAt;
+  Timer? _autoRefresh;
+
   @override
   void initState() {
     super.initState();
@@ -64,6 +74,15 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
       if (mounted) setState(() => _mapStyle = style);
     });
     _load();
+    // Keep the vehicle and collected stops current while the map is open.
+    _autoRefresh = Timer.periodic(
+        const Duration(seconds: 30), (_) => _load(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _autoRefresh?.cancel();
+    super.dispose();
   }
 
   double? _toD(dynamic v) {
@@ -72,13 +91,19 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
     return double.tryParse(v.toString());
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
+    if (_refreshing) return;
     setState(() {
-      _loading = true;
-      _error = null;
+      if (silent) {
+        _refreshing = true;
+      } else {
+        _loading = true;
+        _error = null;
+      }
     });
     try {
       final dio = await authorizedDio();
+      var trackingFailed = false;
 
       // Preferred: the per-assignment tracking endpoint now returns the ORS
       // route geometry for this trip without loading every trip in the day.
@@ -88,20 +113,34 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
           queryParameters: {'trip_assignment_id': widget.assignmentId},
         );
         _parseTracking(tracking.data);
-      } catch (_) {}
+      } catch (_) {
+        trackingFailed = true;
+      }
 
       if (_vehicle == null && widget.vehicleNo.trim().isNotEmpty) {
         _vehicle = await _loadLiveVehiclePoint(dio);
       }
 
       if (!mounted) return;
-      setState(() => _loading = false);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _fit());
+      setState(() {
+        _loading = false;
+        _refreshing = false;
+        _trackingFailed = trackingFailed;
+        _updatedAt = DateTime.now();
+      });
+      if (!silent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _fit());
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'Failed to load trip route';
-        _loading = false;
+        _refreshing = false;
+        if (!silent) {
+          _error = friendlyError(e, fallback: 'Could not load the trip route.');
+          _loading = false;
+        } else {
+          _trackingFailed = true;
+        }
       });
     }
   }
@@ -239,49 +278,39 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Text(widget.title),
+      appBar: SAppBar(
+        title: widget.title,
+        subtitle: widget.tripDate == null
+            ? null
+            : DateFormat('EEE, d MMM').format(widget.tripDate!),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _loading || _refreshing ? null : () => _load(silent: true),
+            icon: _refreshing
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: SupervisorTheme.accent))
+                : const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: _body(),
     );
   }
 
   Widget _body() {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: SupervisorTheme.accent),
-      );
-    }
+    if (_loading) return const SLoading();
     if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline_rounded,
-                color: SupervisorTheme.danger, size: 40),
-            const SizedBox(height: 12),
-            Text(_error!,
-                style: const TextStyle(color: SupervisorTheme.mutedText)),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _load,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SupervisorTheme.accent,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      );
+      return Center(child: SEmpty.error(message: _error!, onAction: _load));
     }
 
+    final hasAnything = _stops.isNotEmpty || _vehicle != null;
     final center = _stops.isNotEmpty
         ? _stops.first.point
         : (_vehicle ?? const LatLng(11.0, 78.0));
+    final nextSeq = _stops.where((s) => !s.collected).firstOrNull?.sequence;
 
     return Stack(
       children: [
@@ -289,7 +318,7 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
           mapController: _map,
           options: MapOptions(
             initialCenter: center,
-            initialZoom: 13,
+            initialZoom: hasAnything ? 13 : 7,
             minZoom: 6,
             maxZoom: 18,
           ),
@@ -301,8 +330,8 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
                   Polyline(
                     // Start the route from the vehicle/driver location when known.
                     points: _vehicle != null ? [_vehicle!, ..._route] : _route,
-                    color: const Color.fromARGB(255, 0, 170, 255),
-                    borderColor: Colors.black,
+                    color: SupervisorTheme.accent,
+                    borderColor: Colors.white,
                     borderStrokeWidth: 2.0,
                     strokeWidth: 5.0,
                   ),
@@ -318,18 +347,19 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
                     child: _StopPin(
                       sequence: s.sequence,
                       collected: s.collected,
+                      isNext: s.sequence == nextSeq && !s.collected,
                     ),
                   ),
                 if (_vehicle != null)
                   Marker(
                     point: _vehicle!,
-                    width: 40,
-                    height: 40,
+                    width: 42,
+                    height: 42,
                     child: Container(
                       decoration: BoxDecoration(
-                        color: SupervisorTheme.primary,
+                        color: SupervisorTheme.accent,
                         shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2),
+                        border: Border.all(color: Colors.white, width: 3),
                         boxShadow: SupervisorTheme.softShadow,
                       ),
                       child: const Icon(Icons.local_shipping_rounded,
@@ -340,35 +370,53 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
             ),
           ],
         ),
+        if (_trackingFailed || !hasAnything)
+          Positioned(
+            top: 12,
+            left: 12,
+            right: 12,
+            child: SBanner(
+              tone: _trackingFailed
+                  ? SupervisorTone.problem
+                  : SupervisorTone.neutral,
+              message: _trackingFailed
+                  ? 'Could not load live tracking for this trip. The map may be incomplete.'
+                  : 'No stop locations or vehicle position for this trip yet.',
+              actionLabel: 'Retry',
+              onAction: () => _load(silent: true),
+            ),
+          ),
         Positioned(
-          top: 12,
+          right: 12,
+          bottom: 164 + MediaQuery.viewPaddingOf(context).bottom,
+          child: Column(
+            children: [
+              MapStyleToggle(
+                selected: _mapStyle,
+                onChanged: (style) => setState(() => _mapStyle = style),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'sup_trip_recenter',
+                tooltip: 'Fit route',
+                backgroundColor: SupervisorTheme.surface,
+                foregroundColor: SupervisorTheme.accent,
+                onPressed: _fit,
+                child: const Icon(Icons.center_focus_strong_rounded),
+              ),
+            ],
+          ),
+        ),
+        Positioned(
           left: 12,
           right: 12,
-          child: _ProgressHeader(
+          bottom: 12 + MediaQuery.viewPaddingOf(context).bottom,
+          child: _ProgressCard(
             driverName: widget.driverName,
             vehicleNo: widget.vehicleNo,
             completed: _completed,
             total: _total,
-            remaining: (_total - _completed).clamp(0, _total),
-          ),
-        ),
-        Positioned(
-          right: 12,
-          bottom: 72,
-          child: MapStyleToggle(
-            selected: _mapStyle,
-            onChanged: (style) => setState(() => _mapStyle = style),
-          ),
-        ),
-        Positioned(
-          right: 12,
-          bottom: 24,
-          child: FloatingActionButton.small(
-            heroTag: 'sup_trip_recenter',
-            backgroundColor: Colors.white,
-            foregroundColor: SupervisorTheme.accent,
-            onPressed: _fit,
-            child: const Icon(Icons.center_focus_strong_rounded),
+            updatedAt: _updatedAt,
           ),
         ),
       ],
@@ -376,122 +424,122 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
   }
 }
 
+/// Stop pin in the driver app's state colours: collected green, next blue,
+/// pending grey.
 class _StopPin extends StatelessWidget {
-  const _StopPin({required this.sequence, required this.collected});
+  const _StopPin({
+    required this.sequence,
+    required this.collected,
+    required this.isNext,
+  });
 
   final int sequence;
   final bool collected;
+  final bool isNext;
 
   @override
   Widget build(BuildContext context) {
-    final color = collected ? SupervisorTheme.success : SupervisorTheme.warning;
-    return Container(
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: SupervisorTheme.softShadow,
-      ),
-      child: collected
-          ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
-          : Text(
-              '$sequence',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
+    final color = collected
+        ? SupervisorTheme.success
+        : isNext
+            ? SupervisorTheme.info
+            : SupervisorTheme.mutedText;
+    return Semantics(
+      label: 'Stop $sequence, ${collected ? 'collected' : isNext ? 'next' : 'pending'}',
+      child: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+          boxShadow: SupervisorTheme.softShadow,
+        ),
+        child: collected
+            ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
+            : Text(
+                '$sequence',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
+      ),
     );
   }
 }
 
-class _ProgressHeader extends StatelessWidget {
-  const _ProgressHeader({
+class _ProgressCard extends StatelessWidget {
+  const _ProgressCard({
     required this.driverName,
     required this.vehicleNo,
     required this.completed,
     required this.total,
-    required this.remaining,
+    required this.updatedAt,
   });
 
   final String driverName;
   final String vehicleNo;
   final int completed;
   final int total;
-  final int remaining;
+  final DateTime? updatedAt;
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = [
-      if (driverName.isNotEmpty) driverName,
-      if (vehicleNo.isNotEmpty) vehicleNo,
-    ].join('  •  ');
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: SupervisorTheme.softShadow,
-        border:
-            Border.all(color: SupervisorTheme.hairline.withValues(alpha: 0.5)),
-      ),
-      child: Row(
+    final remaining = (total - completed).clamp(0, total);
+    final value = total == 0 ? 0.0 : completed / total;
+    return SCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: SupervisorTheme.accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(Icons.route_rounded,
-                color: SupervisorTheme.accent, size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$completed / $total stops collected',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-                if (subtitle.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: SupervisorTheme.mutedText,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: SupervisorTheme.warning.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              '$remaining left',
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: SupervisorTheme.warning,
+          Row(
+            children: [
+              Expanded(
+                child: Text('$completed of $total stops collected',
+                    style: SupervisorText.heading.copyWith(fontSize: 16)),
               ),
+              SPill(
+                label: remaining == 0 ? 'All done' : '$remaining left',
+                color: remaining == 0
+                    ? SupervisorTheme.success
+                    : SupervisorTheme.warning,
+                soft: remaining == 0
+                    ? SupervisorTheme.successSoft
+                    : SupervisorTheme.warningSoft,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: value,
+              minHeight: 8,
+              color: SupervisorTheme.success,
+              backgroundColor: SupervisorTheme.surfaceMuted,
             ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              if (vehicleNo.isNotEmpty) ...[
+                SPlateChip(vehicleNo),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Text(
+                  driverName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: SupervisorText.caption.copyWith(fontSize: 14),
+                ),
+              ),
+              if (updatedAt != null)
+                Text('Updated ${DateFormat('HH:mm').format(updatedAt!)}',
+                    style: SupervisorText.caption),
+            ],
           ),
         ],
       ),

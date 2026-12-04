@@ -5,7 +5,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:iwms_private_app/core/api_config.dart';
 import 'package:iwms_private_app/core/map/map_style.dart';
 import 'package:iwms_private_app/core/network/authorized_dio.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:intl/intl.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 class SupervisorAssignmentVehicleMarkerScreen extends StatefulWidget {
   const SupervisorAssignmentVehicleMarkerScreen({
@@ -85,53 +86,61 @@ class _SupervisorAssignmentVehicleMarkerScreenState
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = 'No assignment marker available';
+        _error = 'The vehicle has not reported a location for this trip yet.';
         _loading = false;
       });
     }
   }
 
+  /// "Updated 5 min ago" from the server's `recorded_at`; falls back to
+  /// the raw text if it doesn't parse.
+  String get _recordedLabel {
+    final raw = _recordedAt?.trim() ?? '';
+    if (raw.isEmpty) return 'Last known position';
+    final at = DateTime.tryParse(raw)?.toLocal();
+    if (at == null) return 'Recorded at $raw';
+    final ago = DateTime.now().difference(at);
+    if (ago.inMinutes < 1) return 'Updated just now';
+    if (ago.inMinutes < 60) return 'Updated ${ago.inMinutes} min ago';
+    if (ago.inHours < 24) {
+      return 'Updated ${ago.inHours} h ago · ${DateFormat('HH:mm').format(at)}';
+    }
+    return 'Updated ${DateFormat('d MMM, HH:mm').format(at)}';
+  }
+
+  bool get _stale {
+    final at = DateTime.tryParse(_recordedAt ?? '');
+    return at != null &&
+        DateTime.now().difference(at.toLocal()) > const Duration(minutes: 15);
+  }
+
   @override
   Widget build(BuildContext context) {
     final center = _point ?? const LatLng(11.0, 78.0);
+    final ready = !_loading && _error == null;
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: Text(widget.title),
+      appBar: SAppBar(
+        title: widget.title,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _loading ? null : _load,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: Stack(
         children: [
           if (_loading)
-            const Center(
-              child: CircularProgressIndicator(color: SupervisorTheme.accent),
-            )
+            const SLoading()
           else if (_error != null)
             Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.location_off_rounded,
-                    color: SupervisorTheme.danger,
-                    size: 42,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: const TextStyle(color: SupervisorTheme.mutedText),
-                  ),
-                  const SizedBox(height: 12),
-                  ElevatedButton(
-                    onPressed: _load,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: SupervisorTheme.accent,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Retry'),
-                  ),
-                ],
+              child: SEmpty.error(
+                title: 'No location yet',
+                message: _error,
+                onAction: _load,
               ),
             )
           else
@@ -154,9 +163,9 @@ class _SupervisorAssignmentVehicleMarkerScreenState
                         height: 52,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: SupervisorTheme.primary,
+                            color: SupervisorTheme.accent,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.5),
+                            border: Border.all(color: Colors.white, width: 3),
                             boxShadow: SupervisorTheme.softShadow,
                           ),
                           child: const Icon(
@@ -170,60 +179,62 @@ class _SupervisorAssignmentVehicleMarkerScreenState
                   ),
               ],
             ),
-          if (!_loading && _error == null)
+          if (ready)
             Positioned(
               right: 12,
-              bottom: 132,
-              child: MapStyleToggle(
-                selected: _mapStyle,
-                onChanged: (style) => setState(() => _mapStyle = style),
+              bottom: 100 + bottom,
+              child: Column(
+                children: [
+                  MapStyleToggle(
+                    selected: _mapStyle,
+                    onChanged: (style) => setState(() => _mapStyle = style),
+                  ),
+                  const SizedBox(height: 8),
+                  FloatingActionButton.small(
+                    heroTag: 'sup_assignment_marker_recenter',
+                    tooltip: 'Centre on vehicle',
+                    backgroundColor: SupervisorTheme.surface,
+                    foregroundColor: SupervisorTheme.accent,
+                    onPressed: () {
+                      if (_point != null) _map.move(_point!, 16);
+                    },
+                    child: const Icon(Icons.center_focus_strong_rounded),
+                  ),
+                ],
               ),
             ),
-          if (!_loading && _error == null)
+          if (ready && _point != null)
             Positioned(
+              left: 12,
               right: 12,
-              bottom: 84,
-              child: FloatingActionButton.small(
-                heroTag: 'sup_assignment_marker_recenter',
-                backgroundColor: Colors.white,
-                foregroundColor: SupervisorTheme.accent,
-                onPressed: () {
-                  if (_point != null) _map.move(_point!, 16);
-                },
-                child: const Icon(Icons.center_focus_strong_rounded),
-              ),
-            ),
-          if (!_loading && _error == null && _point != null)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 20,
-              child: Container(
+              bottom: 12 + bottom,
+              child: SCard(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.96),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: SupervisorTheme.hairline.withValues(alpha: 0.45),
-                  ),
-                ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.my_location_rounded,
-                      color: SupervisorTheme.accent,
+                    SIconSquare(
+                      icon: Icons.my_location_rounded,
+                      color: _stale
+                          ? SupervisorTheme.warning
+                          : SupervisorTheme.accent,
+                      soft: _stale
+                          ? SupervisorTheme.warningSoft
+                          : SupervisorTheme.accentSoft,
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        _recordedAt?.isNotEmpty == true
-                            ? 'Recorded at $_recordedAt'
-                            : 'Current assignment marker',
-                        style: const TextStyle(
-                          color: SupervisorTheme.strongText,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_recordedLabel,
+                              style: SupervisorText.label.copyWith(
+                                  fontSize: 15, fontWeight: FontWeight.w700)),
+                          if (_stale)
+                            Text('Position may be out of date',
+                                style: SupervisorText.caption.copyWith(
+                                    color: SupervisorTheme.warning)),
+                        ],
                       ),
                     ),
                   ],

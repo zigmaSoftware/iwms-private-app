@@ -133,7 +133,7 @@ class _SupervisorWasteVehicleSheet extends StatelessWidget {
                         Text(
                           '${vehicles.length} vehicle${vehicles.length == 1 ? '' : 's'}',
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: SupervisorTheme.mutedText,
                           ),
@@ -370,7 +370,7 @@ class _VehicleTileState extends State<_VehicleTile> {
                         Text(
                           '${group.events.length} collection point${group.events.length == 1 ? '' : 's'}',
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: SupervisorTheme.mutedText,
                           ),
@@ -424,7 +424,7 @@ class _VehicleTileState extends State<_VehicleTile> {
                                   ? e.collectionPointName!
                                   : 'Collection point',
                               style: const TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w600,
                                 color: SupervisorTheme.strongText,
                               ),
@@ -435,7 +435,7 @@ class _VehicleTileState extends State<_VehicleTile> {
                           Text(
                             e.wasteTypeName,
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 13,
                               fontWeight: FontWeight.w700,
                               color: SupervisorTheme.mutedText,
                             ),
@@ -444,7 +444,7 @@ class _VehicleTileState extends State<_VehicleTile> {
                           Text(
                             widget.fmt(e.weightKg),
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               fontWeight: FontWeight.w800,
                               color: SupervisorTheme.strongText,
                             ),

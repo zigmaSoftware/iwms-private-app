@@ -3,7 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'package:iwms_private_app/core/map/map_style.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// Shows a single point (collection point or household) on the map — just
 /// the location marker, no trip route/vehicle tracking.
@@ -43,13 +43,10 @@ class _SupervisorPointLocationMapScreenState
   Widget build(BuildContext context) {
     final point = LatLng(widget.latitude, widget.longitude);
     final subtitle = widget.subtitle?.trim() ?? '';
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: Text(widget.title),
-      ),
+      appBar: SAppBar(title: widget.title),
       body: Stack(
         children: [
           FlutterMap(
@@ -70,9 +67,9 @@ class _SupervisorPointLocationMapScreenState
                     height: 52,
                     child: Container(
                       decoration: BoxDecoration(
-                        color: SupervisorTheme.primary,
+                        color: SupervisorTheme.accent,
                         shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.5),
+                        border: Border.all(color: Colors.white, width: 3),
                         boxShadow: SupervisorTheme.softShadow,
                       ),
                       child: const Icon(
@@ -88,53 +85,45 @@ class _SupervisorPointLocationMapScreenState
           ),
           Positioned(
             right: 12,
-            bottom: 84,
-            child: MapStyleToggle(
-              selected: _mapStyle,
-              onChanged: (style) => setState(() => _mapStyle = style),
-            ),
-          ),
-          Positioned(
-            right: 12,
-            bottom: 36,
-            child: FloatingActionButton.small(
-              heroTag: 'sup_point_location_recenter',
-              backgroundColor: Colors.white,
-              foregroundColor: SupervisorTheme.accent,
-              onPressed: () => _map.move(point, 16),
-              child: const Icon(Icons.center_focus_strong_rounded),
+            bottom: (subtitle.isNotEmpty ? 96 : 16) + bottom,
+            child: Column(
+              children: [
+                MapStyleToggle(
+                  selected: _mapStyle,
+                  onChanged: (style) => setState(() => _mapStyle = style),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'sup_point_location_recenter',
+                  tooltip: 'Centre on point',
+                  backgroundColor: SupervisorTheme.surface,
+                  foregroundColor: SupervisorTheme.accent,
+                  onPressed: () => _map.move(point, 16),
+                  child: const Icon(Icons.center_focus_strong_rounded),
+                ),
+              ],
             ),
           ),
           if (subtitle.isNotEmpty)
             Positioned(
-              left: 16,
-              right: 16,
-              bottom: 20,
-              child: Container(
+              left: 12,
+              right: 12,
+              bottom: 12 + bottom,
+              child: SCard(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.96),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: SupervisorTheme.hairline.withValues(alpha: 0.45),
-                  ),
-                ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.location_on_outlined,
+                    const SIconSquare(
+                      icon: Icons.location_on_outlined,
                       color: SupervisorTheme.accent,
+                      soft: SupervisorTheme.accentSoft,
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        subtitle,
-                        style: const TextStyle(
-                          color: SupervisorTheme.strongText,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                      child: Text(subtitle,
+                          style: SupervisorText.label.copyWith(
+                              fontSize: 15, fontWeight: FontWeight.w600)),
                     ),
                   ],
                 ),

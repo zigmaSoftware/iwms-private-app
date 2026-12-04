@@ -6,7 +6,8 @@ import 'package:iwms_private_app/core/api_config.dart';
 import 'package:iwms_private_app/core/map/map_style.dart';
 import 'package:iwms_private_app/core/network/authorized_dio.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:intl/intl.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/shared/widgets/crew_avatar_stack.dart';
 
 class SupervisorVehicleLiveMapScreen extends StatefulWidget {
@@ -42,6 +43,7 @@ class _SupervisorVehicleLiveMapScreenState
   String? _error;
   LatLng? _vehiclePoint;
   String _status = '';
+  DateTime? _updatedAt;
   MapStyle _mapStyle = kDefaultMapStyle;
 
   @override
@@ -109,16 +111,22 @@ class _SupervisorVehicleLiveMapScreenState
         _vehiclePoint = LatLng(lat, lng);
         _status = status;
         _loading = false;
+        _updatedAt = DateTime.now();
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_vehiclePoint != null) {
           _map.move(_vehiclePoint!, 16);
         }
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      final text = e.toString();
       setState(() {
-        _error = 'Failed to locate vehicle';
+        _error = text.contains('Vehicle not found')
+            ? '${widget.vehicleNo} is not reporting GPS right now.'
+            : text.contains('location unavailable')
+                ? 'No recent location for ${widget.vehicleNo}.'
+                : friendlyError(e, fallback: 'Could not locate the vehicle.');
         _loading = false;
       });
     }
@@ -127,44 +135,30 @@ class _SupervisorVehicleLiveMapScreenState
   @override
   Widget build(BuildContext context) {
     final center = _vehiclePoint ?? const LatLng(11.0, 78.0);
+    final ready = !_loading && _error == null;
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: Text(widget.title),
+      appBar: SAppBar(
+        title: widget.title,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _loading ? null : _load,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: Stack(
         children: [
           if (_loading)
-            const Center(
-              child: CircularProgressIndicator(color: SupervisorTheme.accent),
-            )
+            const SLoading()
           else if (_error != null)
             Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.location_off_rounded,
-                    color: SupervisorTheme.danger,
-                    size: 42,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: const TextStyle(color: SupervisorTheme.mutedText),
-                  ),
-                  const SizedBox(height: 12),
-                  ElevatedButton(
-                    onPressed: _load,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: SupervisorTheme.accent,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Retry'),
-                  ),
-                ],
+              child: SEmpty.error(
+                title: 'Vehicle not located',
+                message: _error,
+                onAction: _load,
               ),
             )
           else
@@ -187,9 +181,9 @@ class _SupervisorVehicleLiveMapScreenState
                         height: 52,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: SupervisorTheme.primary,
+                            color: SupervisorTheme.accent,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.5),
+                            border: Border.all(color: Colors.white, width: 3),
                             boxShadow: SupervisorTheme.softShadow,
                           ),
                           child: const Icon(
@@ -203,38 +197,45 @@ class _SupervisorVehicleLiveMapScreenState
                   ),
               ],
             ),
-          if (!_loading && _error == null)
+          if (ready)
             Positioned(
               right: 12,
-              bottom: 240,
-              child: MapStyleToggle(
-                selected: _mapStyle,
-                onChanged: (style) => setState(() => _mapStyle = style),
+              bottom: 200 + bottom,
+              child: Column(
+                children: [
+                  MapStyleToggle(
+                    selected: _mapStyle,
+                    onChanged: (style) => setState(() => _mapStyle = style),
+                  ),
+                  const SizedBox(height: 8),
+                  FloatingActionButton.small(
+                    heroTag: 'sup_vehicle_live_recenter',
+                    tooltip: 'Centre on vehicle',
+                    backgroundColor: SupervisorTheme.surface,
+                    foregroundColor: SupervisorTheme.accent,
+                    onPressed: () {
+                      if (_vehiclePoint != null) _map.move(_vehiclePoint!, 16);
+                    },
+                    child: const Icon(Icons.center_focus_strong_rounded),
+                  ),
+                ],
               ),
             ),
-          if (!_loading && _error == null)
+          if (ready)
             Positioned(
+              left: 12,
               right: 12,
-              bottom: 192,
-              child: FloatingActionButton.small(
-                heroTag: 'sup_vehicle_live_recenter',
-                backgroundColor: Colors.white,
-                foregroundColor: SupervisorTheme.accent,
-                onPressed: () {
-                  if (_vehiclePoint != null) _map.move(_vehiclePoint!, 16);
-                },
-                child: const Icon(Icons.center_focus_strong_rounded),
+              bottom: 12 + bottom,
+              child: _VehicleCard(
+                vehicleNo: widget.vehicleNo,
+                status: _status,
+                crew: widget.crew,
+                driverName: widget.driverName,
+                operatorName: widget.operatorName,
+                collectedStops: widget.collectedStops,
+                totalStops: widget.totalStops,
+                updatedAt: _updatedAt,
               ),
-            ),
-          if (!_loading && _error == null)
-            _VehicleCrewDrawer(
-              vehicleNo: widget.vehicleNo,
-              status: _status,
-              crew: widget.crew,
-              driverName: widget.driverName,
-              operatorName: widget.operatorName,
-              collectedStops: widget.collectedStops,
-              totalStops: widget.totalStops,
             ),
         ],
       ),
@@ -242,8 +243,10 @@ class _SupervisorVehicleLiveMapScreenState
   }
 }
 
-class _VehicleCrewDrawer extends StatelessWidget {
-  const _VehicleCrewDrawer({
+/// Bottom card: plate, Running / Idle / Parked pill, crew and stop progress
+/// — each line only when that data exists (no more "0/0 stops").
+class _VehicleCard extends StatelessWidget {
+  const _VehicleCard({
     required this.vehicleNo,
     required this.status,
     required this.crew,
@@ -251,6 +254,7 @@ class _VehicleCrewDrawer extends StatelessWidget {
     required this.operatorName,
     required this.collectedStops,
     required this.totalStops,
+    required this.updatedAt,
   });
 
   final String vehicleNo;
@@ -260,166 +264,97 @@ class _VehicleCrewDrawer extends StatelessWidget {
   final String operatorName;
   final int collectedStops;
   final int totalStops;
+  final DateTime? updatedAt;
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = switch (status.toLowerCase()) {
-      'running' => SupervisorTheme.success,
-      'idle' => SupervisorTheme.warning,
-      _ => SupervisorTheme.info,
+    final tone = switch (status.toLowerCase()) {
+      'running' => SupervisorTone.done,
+      'idle' => SupervisorTone.waiting,
+      'parked' => SupervisorTone.neutral,
+      _ => SupervisorTone.neutral,
     };
+    final names = [
+      if (driverName.isNotEmpty) driverName,
+      if (operatorName.isNotEmpty) operatorName,
+    ].join(' · ');
+    final hasCrew = crew != null &&
+        (crew!.driver != null ||
+            crew!.operator != null ||
+            crew!.extraOperators.isNotEmpty);
 
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-        padding: EdgeInsets.fromLTRB(
-          18,
-          14,
-          18,
-          18 + MediaQuery.viewPaddingOf(context).bottom,
-        ),
-        decoration: BoxDecoration(
-          color: SupervisorTheme.surface,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: SupervisorTheme.elevatedShadow,
-          border: Border.all(
-            color: SupervisorTheme.hairline.withValues(alpha: 0.45),
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 42,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: SupervisorTheme.hairline,
-                  borderRadius: BorderRadius.circular(2),
+    return SCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SPlateChip(vehicleNo),
+              const Spacer(),
+              if (status.isNotEmpty)
+                SPill(
+                  label: status,
+                  icon: tone.icon,
+                  color: tone.color,
+                  soft: tone.soft,
                 ),
-              ),
-            ),
-            const SizedBox(height: 14),
+            ],
+          ),
+          if (hasCrew || names.isNotEmpty) ...[
+            const SizedBox(height: 12),
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    vehicleNo,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: SupervisorTheme.strongText,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    status.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: statusColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (crew != null &&
-                (crew!.driver != null ||
-                    crew!.operator != null ||
-                    crew!.extraOperators.isNotEmpty)) ...[
-              Row(
-                children: [
+                if (hasCrew) ...[
                   CrewAvatarStack(
                     crew: crew!,
-                    size: 28,
+                    size: 30,
                     overlap: 15,
                     borderColor: SupervisorTheme.surface,
                   ),
                   const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      [
-                        if (driverName.isNotEmpty) driverName,
-                        if (operatorName.isNotEmpty) operatorName,
-                      ].join('  •  '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: SupervisorTheme.strongText,
-                      ),
-                    ),
-                  ),
                 ],
-              ),
-              const SizedBox(height: 12),
-            ],
-            Row(
-              children: [
-                _InfoPill(
-                  icon: Icons.check_circle_outline_rounded,
-                  label: '$collectedStops/$totalStops stops',
-                  color: SupervisorTheme.info,
-                ),
-                const SizedBox(width: 8),
-                _InfoPill(
-                  icon: Icons.route_rounded,
-                  label: '${(totalStops - collectedStops).clamp(0, totalStops)} left',
-                  color: SupervisorTheme.warning,
+                Expanded(
+                  child: Text(
+                    names.isEmpty ? 'Crew' : names,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: SupervisorText.label
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InfoPill extends StatelessWidget {
-  const _InfoPill({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: color,
+          if (totalStops > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: collectedStops / totalStops,
+                      minHeight: 8,
+                      color: SupervisorTheme.success,
+                      backgroundColor: SupervisorTheme.surfaceMuted,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text('$collectedStops of $totalStops stops',
+                    style: SupervisorText.caption.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: SupervisorTheme.strongText)),
+              ],
             ),
-          ),
+          ],
+          if (updatedAt != null) ...[
+            const SizedBox(height: 8),
+            Text('Located at ${DateFormat('HH:mm').format(updatedAt!)}',
+                style: SupervisorText.caption),
+          ],
         ],
       ),
     );

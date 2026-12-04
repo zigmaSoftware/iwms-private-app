@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
 
 /// Full-screen, pinch-to-zoom view of an evidence photo. Tap anywhere or the
 /// close button to dismiss.
@@ -67,9 +68,9 @@ class SupervisorPhotoStrip extends StatelessWidget {
                 errorBuilder: (_, __, ___) => Container(
                   width: size,
                   height: size,
-                  color: const Color(0xFFEDEBE5),
+                  color: SupervisorTheme.surfaceMuted,
                   child: const Icon(Icons.broken_image_outlined,
-                      size: 20, color: Color(0xFF63615C)),
+                      size: 20, color: SupervisorTheme.mutedText),
                 ),
               ),
             ),
