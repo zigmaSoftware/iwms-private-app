@@ -2,9 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_multiselect_sheet.dart';
-import 'package:iwms_private_app/shared/widgets/keyboard_safe_bottom_sheet.dart';
 
 /// "Form ALT" — creates a new `AlternativeStaffTemplate` (staff substitution)
 /// under the supervisor's own hierarchy. Pops `true` on success so the caller
@@ -13,10 +12,8 @@ class SupervisorAltStaffTemplateForm extends StatefulWidget {
   const SupervisorAltStaffTemplateForm({super.key});
 
   static Future<bool?> show(BuildContext context) {
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    return SSheet.show<bool>(
+      context,
       builder: (_) => const SupervisorAltStaffTemplateForm(),
     );
   }
@@ -80,7 +77,8 @@ class _SupervisorAltStaffTemplateFormState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = e.toString();
+        _loadError =
+            friendlyError(e, fallback: 'Could not load teams and staff.');
         _loadingOptions = false;
       });
     }
@@ -146,15 +144,26 @@ class _SupervisorAltStaffTemplateFormState
       '${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
 
+  /// To-date must not be before the from-date.
+  bool get _datesValid => _toDate == null || !_toDate!.isBefore(_fromDate);
+
   bool get _canSave =>
       _staffTemplateId != null &&
       _driverId != null &&
       _operatorId != null &&
       _reasonController.text.trim().isNotEmpty &&
+      _datesValid &&
       !_saving;
 
+  /// Set on the first Save tap so missing fields show their error inline.
+  bool _submitted = false;
+
   Future<void> _save() async {
-    if (!_canSave) return;
+    if (_saving) return;
+    if (!_canSave) {
+      setState(() => _submitted = true);
+      return;
+    }
     setState(() {
       _saving = true;
       _saveError = null;
@@ -174,7 +183,8 @@ class _SupervisorAltStaffTemplateFormState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _saveError = e.toString();
+        _saveError = friendlyError(e,
+            fallback: 'Could not create the alternate template.');
         _saving = false;
       });
     }
@@ -182,216 +192,174 @@ class _SupervisorAltStaffTemplateFormState
 
   @override
   Widget build(BuildContext context) {
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    return KeyboardSafeBottomSheet(
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.9 - keyboardInset,
-        ),
-        decoration: const BoxDecoration(
-          color: SupervisorTheme.surface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 12),
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: SupervisorTheme.hairline,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+    final ready = !_loadingOptions && _loadError == null;
+    return SSheet(
+      title: 'New alternate',
+      subtitle: 'Substitute crew for a team over a date range',
+      actions: !ready
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_saveError != null) ...[
+                  SBanner(tone: SupervisorTone.problem, message: _saveError!),
+                  const SizedBox(height: 10),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: SSecondaryButton(
+                        label: 'Cancel',
+                        expand: true,
+                        onPressed: _saving
+                            ? null
+                            : () => Navigator.of(context).pop(false),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: SPrimaryButton(
+                        label: 'Create alternate',
+                        icon: Icons.check_rounded,
+                        expand: true,
+                        busy: _saving,
+                        onPressed: _saving ? null : _save,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
-                child: Text(
-                  'New alternative staff template',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-              ),
-              Flexible(child: _body()),
-            ],
-          ),
-        ),
-      ),
+              ],
+            ),
+      child: _body(),
     );
   }
+
+  String? _required(bool missing, String message) =>
+      _submitted && missing ? message : null;
 
   Widget _body() {
-    if (_loadingOptions) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 40),
-        child: Center(
-          child: CircularProgressIndicator(color: SupervisorTheme.accent),
-        ),
-      );
-    }
+    if (_loadingOptions) return const SLoading();
     if (_loadError != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_loadError!,
-                style: const TextStyle(color: SupervisorTheme.mutedText)),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _load,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: SupervisorTheme.accent,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      );
+      return SEmpty.error(message: _loadError!, onAction: _load);
     }
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        16 + MediaQuery.viewPaddingOf(context).bottom,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _dropdown<String>(
-            label: 'Staff template',
-            value: _staffTemplateId,
-            items: _templates
-                .map((t) => DropdownMenuItem(
-                      value: t.uniqueId,
-                      child: Text(
-                        '${t.driverName} / ${t.operatorName}',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ))
-                .toList(),
-            onChanged: _onStaffTemplateChanged,
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(child: _dateField('From date', _fromDate, true)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _dateField('To date', _toDate ?? _fromDate, false),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          _dropdown<String>(
-            label: 'Driver',
-            value: _driverId,
-            items: _drivers
-                .map((d) => DropdownMenuItem(
-                      value: d.uniqueId,
-                      child: Text(d.name, overflow: TextOverflow.ellipsis),
-                    ))
-                .toList(),
-            onChanged: (v) => setState(() => _driverId = v),
-          ),
-          const SizedBox(height: 14),
-          _dropdown<String>(
-            label: 'Operator',
-            value: _operatorId,
-            items: _operators
-                .map((o) => DropdownMenuItem(
-                      value: o.uniqueId,
-                      child: Text(o.name, overflow: TextOverflow.ellipsis),
-                    ))
-                .toList(),
-            onChanged: (v) => setState(() => _operatorId = v),
-          ),
-          const SizedBox(height: 14),
-          InkWell(
-            onTap: _pickExtraOperators,
-            child: InputDecorator(
-              decoration: SupervisorTheme.inputDecoration('Extra operators'),
-              child: Text(
-                _extraOperators.isEmpty
-                    ? 'None selected'
-                    : _extraOperators.map((o) => o.name).join(', '),
-                overflow: TextOverflow.ellipsis,
-                style: SupervisorTheme.inputTextStyle,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _dropdown<String>(
+          label: 'Team to substitute',
+          icon: Icons.groups_2_outlined,
+          value: _staffTemplateId,
+          errorText: _required(_staffTemplateId == null, 'Choose a team'),
+          items: _templates
+              .map((t) => DropdownMenuItem(
+                    value: t.uniqueId,
+                    child: Text(
+                      '${t.driverName} / ${t.operatorName}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ))
+              .toList(),
+          onChanged: _onStaffTemplateChanged,
+        ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _dateField('From', _fromDate, true, null)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _dateField(
+                'To',
+                _toDate ?? _fromDate,
+                false,
+                _datesValid ? null : 'Must be on or after From',
               ),
             ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _reasonController,
-            style: SupervisorTheme.inputTextStyle,
-            decoration: SupervisorTheme.inputDecoration('Change reason'),
-            onChanged: (_) => setState(() {}),
-          ),
-          if (_saveError != null) ...[
-            const SizedBox(height: 10),
-            Text(_saveError!,
-                style: const TextStyle(color: SupervisorTheme.danger)),
           ],
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed:
-                      _saving ? null : () => Navigator.of(context).pop(false),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: SupervisorTheme.mutedText,
-                    side: BorderSide(
-                      color: SupervisorTheme.hairline.withValues(alpha: 0.8),
-                    ),
-                  ),
-                  child: const Text('Cancel'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: _canSave ? _save : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: SupervisorTheme.accent,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Save'),
-                ),
-              ),
-            ],
+        ),
+        const SizedBox(height: 14),
+        _dropdown<String>(
+          label: 'Driver',
+          icon: Icons.local_shipping_outlined,
+          value: _driverId,
+          errorText: _required(_driverId == null, 'Choose a driver'),
+          items: _drivers
+              .map((d) => DropdownMenuItem(
+                    value: d.uniqueId,
+                    child: Text(d.name, overflow: TextOverflow.ellipsis),
+                  ))
+              .toList(),
+          onChanged: (v) => setState(() => _driverId = v),
+        ),
+        const SizedBox(height: 14),
+        _dropdown<String>(
+          label: 'Operator',
+          icon: Icons.engineering_outlined,
+          value: _operatorId,
+          errorText: _required(_operatorId == null, 'Choose an operator'),
+          items: _operators
+              .map((o) => DropdownMenuItem(
+                    value: o.uniqueId,
+                    child: Text(o.name, overflow: TextOverflow.ellipsis),
+                  ))
+              .toList(),
+          onChanged: (v) => setState(() => _operatorId = v),
+        ),
+        const SizedBox(height: 14),
+        InkWell(
+          borderRadius: SupervisorTheme.controlRadius,
+          onTap: _saving ? null : _pickExtraOperators,
+          child: InputDecorator(
+            decoration:
+                SupervisorTheme.inputDecoration('Extra operators').copyWith(
+              prefixIcon: const Icon(Icons.group_add_outlined),
+              suffixIcon: const Icon(Icons.chevron_right_rounded),
+            ),
+            child: Text(
+              _extraOperators.isEmpty
+                  ? 'None — tap to add'
+                  : _extraOperators.map((o) => o.name).join(', '),
+              overflow: TextOverflow.ellipsis,
+              style: SupervisorTheme.inputTextStyle.copyWith(
+                  color: _extraOperators.isEmpty
+                      ? SupervisorTheme.faintText
+                      : null),
+            ),
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _reasonController,
+          enabled: !_saving,
+          minLines: 1,
+          maxLines: 3,
+          style: SupervisorTheme.inputTextStyle,
+          decoration: SupervisorTheme.inputDecoration('Reason for change')
+              .copyWith(
+            hintText: 'e.g. Driver on leave',
+            errorText: _required(_reasonController.text.trim().isEmpty,
+                'Enter a reason'),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
     );
   }
 
-  Widget _dateField(String label, DateTime value, bool isFrom) {
+  Widget _dateField(
+      String label, DateTime value, bool isFrom, String? errorText) {
     return InkWell(
-      onTap: () => _pickDate(isFrom: isFrom),
+      borderRadius: SupervisorTheme.controlRadius,
+      onTap: _saving ? null : () => _pickDate(isFrom: isFrom),
       child: InputDecorator(
-        decoration: SupervisorTheme.inputDecoration(label),
+        decoration: SupervisorTheme.inputDecoration(label).copyWith(
+          prefixIcon: const Icon(Icons.event_outlined),
+          errorText: errorText,
+          errorMaxLines: 2,
+        ),
         child: Text(_fmt(value), style: SupervisorTheme.inputTextStyle),
       ),
     );
@@ -399,18 +367,23 @@ class _SupervisorAltStaffTemplateFormState
 
   Widget _dropdown<T>({
     required String label,
+    required IconData icon,
     required T? value,
     required List<DropdownMenuItem<T>> items,
     required ValueChanged<T?> onChanged,
+    String? errorText,
   }) {
     return DropdownButtonFormField<T>(
       value: value,
       isExpanded: true,
       style: SupervisorTheme.inputTextStyle,
       dropdownColor: SupervisorTheme.surface,
-      decoration: SupervisorTheme.inputDecoration(label),
+      decoration: SupervisorTheme.inputDecoration(label).copyWith(
+        prefixIcon: Icon(icon),
+        errorText: errorText,
+      ),
       items: items,
-      onChanged: onChanged,
+      onChanged: _saving ? null : onChanged,
     );
   }
 }

@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:iwms_private_app/core/env.dart';
@@ -6,13 +9,15 @@ import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_mode
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/logic/supervisor_bloc.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_point_location_map_screen.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/customer_qr_template_card.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_cards.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_point_status_sheet.dart';
 
 const int _kHouseholdPageSize = 20;
 
+/// Households in the supervisor's scope: stat tiles that filter, search,
+/// today's status on every row, call, a status sheet and the door-sticker
+/// QR sheet with Share / Save image.
 class SupervisorHouseholdsScreen extends StatefulWidget {
   const SupervisorHouseholdsScreen({super.key});
 
@@ -33,6 +38,8 @@ class _SupervisorHouseholdsScreenState
   List<SupervisorHousehold> _items = const [];
   _HouseholdFilter _filter = _HouseholdFilter.all;
   String _query = '';
+
+  /// How many pages of [_kHouseholdPageSize] are revealed ("Load more").
   int _page = 0;
 
   @override
@@ -63,114 +70,203 @@ class _SupervisorHouseholdsScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = friendlyError(e, fallback: 'Could not load households.');
         _loading = false;
       });
     }
   }
 
+  void _setFilter(_HouseholdFilter f) => setState(() {
+        _filter = _filter == f ? _HouseholdFilter.all : f;
+        _page = 0;
+      });
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: const Text('Households'),
+      appBar: SAppBar(
+        title: 'Households',
+        subtitle: _loading ? null : '${_items.length} in your area',
       ),
       body: BlocBuilder<SupervisorBloc, SupervisorState>(
         builder: (context, state) {
           final assignmentMap = _buildAssignmentMap(state.assignments);
           final filtered = _applySearch(_applyFilter(_items, assignmentMap));
           final summary = _buildSummary(_items, assignmentMap);
-          final start = (_page * _kHouseholdPageSize).clamp(0, filtered.length);
-          final end = (start + _kHouseholdPageSize).clamp(0, filtered.length);
-          final pageItems = filtered.sublist(start, end);
-          final pageCount = filtered.isEmpty
-              ? 1
-              : ((filtered.length - 1) ~/ _kHouseholdPageSize) + 1;
-          if (_page >= pageCount) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) setState(() => _page = pageCount - 1);
-            });
-          }
+          final visible = filtered
+              .take((_page + 1) * _kHouseholdPageSize)
+              .toList(growable: false);
           return RefreshIndicator(
             color: SupervisorTheme.accent,
             onRefresh: _load,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              padding: EdgeInsets.fromLTRB(
+                  16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
               children: [
-                _HeaderGrid(summary: summary),
-                const SizedBox(height: 1),
-                _FilterRow(
+                _SummaryTiles(
+                  summary: summary,
                   filter: _filter,
-                  onChanged: (value) => setState(() {
-                    _filter = value;
-                    _page = 0;
-                  }),
+                  onFilter: _setFilter,
                 ),
-                const SizedBox(height: 10),
-                _SearchField(
+                const SizedBox(height: 12),
+                SSearchField(
+                  hint: 'Search name, customer ID, phone, address',
                   controller: _searchController,
                   onChanged: (value) => setState(() {
                     _query = value;
                     _page = 0;
                   }),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 if (_loading)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 120),
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: SupervisorTheme.accent,
-                      ),
-                    ),
-                  )
+                  const SLoading(padding: EdgeInsets.only(top: 80))
                 else if (_error != null)
-                  _ErrorCard(message: _error!, onRetry: _load)
-                else if (pageItems.isEmpty)
-                  const _EmptyCard(message: 'No households found.')
-                else
-                  ...pageItems.map((item) {
-                    final records = assignmentMap[item.uniqueId] ?? const [];
-                    final status = _resolveStatus(records);
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _HouseholdCard(
-                        item: item,
-                        onViewStatus: () => _showStatusDialog(
-                          context,
-                          item: item,
-                          records: records,
-                          status: status,
-                        ),
-                        onShowQr: item.qrCodeUrl.trim().isEmpty
-                            ? null
-                            : () => _showQrDialog(context, item: item),
-                      ),
-                    );
-                  }),
-                if (!_loading && _error == null && filtered.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  _PaginationRow(
-                    start: start,
-                    end: end,
-                    total: filtered.length,
-                    page: _page,
-                    pageCount: pageCount,
-                    onPrevious:
-                        _page > 0 ? () => setState(() => _page -= 1) : null,
-                    onNext: _page + 1 < pageCount
-                        ? () => setState(() => _page += 1)
-                        : null,
+                  SCard(child: SEmpty.error(message: _error!, onAction: _load))
+                else ...[
+                  SSectionHeader(
+                    title: switch (_filter) {
+                      _HouseholdFilter.all => 'All households',
+                      _HouseholdFilter.assigned => 'On a trip today',
+                      _HouseholdFilter.unassigned => 'Not on a trip today',
+                      _HouseholdFilter.serviced => 'Collected today',
+                    },
+                    count: filtered.length,
                   ),
+                  if (visible.isEmpty)
+                    SCard(
+                      child: SEmpty(
+                        icon: Icons.home_outlined,
+                        title: _query.isNotEmpty
+                            ? 'No households match "$_query"'
+                            : 'No households here',
+                      ),
+                    )
+                  else
+                    for (final item in visible)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _householdCard(context, item, assignmentMap),
+                      ),
+                  if (visible.length < filtered.length)
+                    SLoadMore(
+                      loading: false,
+                      label:
+                          'Show more (${filtered.length - visible.length} left)',
+                      onTap: () => setState(() => _page += 1),
+                    ),
                 ],
               ],
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _householdCard(
+    BuildContext context,
+    SupervisorHousehold item,
+    Map<String, List<_HouseholdRecord>> assignmentMap,
+  ) {
+    final records = assignmentMap[item.uniqueId] ?? const [];
+    final status = _resolveStatus(records);
+    void openStatus() => _showStatusDialog(
+          context,
+          item: item,
+          records: records,
+        );
+    final phone = item.contactNo.trim();
+    return SCard(
+      edgeColor: status.tone.color,
+      onTap: openStatus,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  item.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: SupervisorText.heading.copyWith(fontSize: 17),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SPill(
+                label: status.label,
+                color: status.tone.color,
+                soft: status.tone.soft,
+                dot: true,
+              ),
+            ],
+          ),
+          if (item.address.trim().isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(item.address,
+                style: SupervisorText.caption.copyWith(fontSize: 14)),
+          ],
+          if (item.scopeLabel.trim().isNotEmpty)
+            Text(item.scopeLabel, style: SupervisorText.caption),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              if (item.customerId.isNotEmpty)
+                SInfoChip(icon: Icons.badge_outlined, label: item.customerId),
+              if (item.isBulkGenerator)
+                const SPill(
+                  label: 'Bulk generator',
+                  color: SupervisorTheme.warning,
+                  soft: SupervisorTheme.warningSoft,
+                ),
+              if (item.isWithoutQr)
+                const SPill(
+                  label: 'No QR',
+                  color: SupervisorTheme.mutedText,
+                  soft: SupervisorTheme.surfaceMuted,
+                ),
+              if (!item.isActive)
+                const SPill(
+                  label: 'Inactive',
+                  color: SupervisorTheme.danger,
+                  soft: SupervisorTheme.dangerSoft,
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SSecondaryButton(
+                  label: 'Status',
+                  icon: Icons.fact_check_outlined,
+                  expand: true,
+                  onPressed: openStatus,
+                ),
+              ),
+              if (item.qrCodeUrl.trim().isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SSecondaryButton(
+                    label: 'QR sticker',
+                    icon: Icons.qr_code_rounded,
+                    expand: true,
+                    onPressed: () => _showQrDialog(context, item: item),
+                  ),
+                ),
+              ],
+              if (phone.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                SCallButton(phone: phone, tooltip: 'Call ${item.name}'),
+              ],
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -243,27 +339,26 @@ class _SupervisorHouseholdsScreenState
 
   _StatusInfo _resolveStatus(List<_HouseholdRecord> records) {
     if (records.isEmpty) {
-      return const _StatusInfo('Unassigned', SupervisorTheme.mutedText);
+      return const _StatusInfo('Unassigned', SupervisorTone.neutral);
     }
     if (records.any(
       (record) => record.stop.status.toLowerCase() == 'collect later',
     )) {
-      return const _StatusInfo('Collect Later', SupervisorTheme.warning);
+      return const _StatusInfo('Collect later', SupervisorTone.waiting);
     }
     if (records.any((record) => _isFailure(record.stop.status))) {
-      return const _StatusInfo('Not Available', SupervisorTheme.danger);
+      return const _StatusInfo('Not available', SupervisorTone.problem);
     }
     if (records.any((record) => record.stop.isCollected)) {
-      return const _StatusInfo('Collected', SupervisorTheme.success);
+      return const _StatusInfo('Collected', SupervisorTone.done);
     }
-    return const _StatusInfo('Assigned', SupervisorTheme.info);
+    return const _StatusInfo('Assigned', SupervisorTone.running);
   }
 
   void _showStatusDialog(
     BuildContext context, {
     required SupervisorHousehold item,
     required List<_HouseholdRecord> records,
-    required _StatusInfo status,
   }) {
     final lat = double.tryParse(item.latitude);
     final lng = double.tryParse(item.longitude);
@@ -302,12 +397,7 @@ class _SupervisorHouseholdsScreenState
     BuildContext context, {
     required SupervisorHousehold item,
   }) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _QrDialog(item: item),
-    );
+    SSheet.show<void>(context, builder: (_) => _QrSheet(item: item));
   }
 }
 
@@ -335,552 +425,166 @@ class _HeaderSummary {
   final int serviced;
 }
 
-class _SearchField extends StatelessWidget {
-  const _SearchField({
-    required this.controller,
-    required this.onChanged,
-  });
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      onChanged: onChanged,
-      cursorColor: SupervisorTheme.accent,
-      style: const TextStyle(
-        fontSize: 13.5,
-        fontWeight: FontWeight.w600,
-        color: SupervisorTheme.strongText,
-      ),
-      decoration: InputDecoration(
-        hintText: 'Search customers',
-        hintStyle: const TextStyle(
-          fontWeight: FontWeight.w500,
-          color: SupervisorTheme.mutedText,
-        ),
-        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-        isDense: true,
-        filled: true,
-        fillColor: SupervisorTheme.surface,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: SupervisorTheme.hairline.withValues(alpha: 0.6),
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: SupervisorTheme.hairline.withValues(alpha: 0.6),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide:
-              const BorderSide(color: SupervisorTheme.accent, width: 1.4),
-        ),
-      ),
-    );
-  }
-}
-
 class _StatusInfo {
-  const _StatusInfo(this.label, this.color);
+  const _StatusInfo(this.label, this.tone);
 
   final String label;
-  final Color color;
+  final SupervisorTone tone;
 }
 
-class _HeaderGrid extends StatelessWidget {
-  const _HeaderGrid({required this.summary});
+/// Total / Assigned / Unassigned / Serviced — each tile filters the list;
+/// tapping the selected tile again clears the filter.
+class _SummaryTiles extends StatelessWidget {
+  const _SummaryTiles({
+    required this.summary,
+    required this.filter,
+    required this.onFilter,
+  });
 
   final _HeaderSummary summary;
+  final _HouseholdFilter filter;
+  final ValueChanged<_HouseholdFilter> onFilter;
 
   @override
   Widget build(BuildContext context) {
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      crossAxisSpacing: 10,
-      mainAxisSpacing: 10,
-      childAspectRatio: 1.7,
+    Widget tile(_HouseholdFilter f, String label, int n, Color color,
+            IconData icon) =>
+        SStatTile(
+          value: '$n',
+          label: label,
+          color: color,
+          icon: icon,
+          selected: filter == f,
+          onTap: () => onFilter(f),
+        );
+    return Column(
       children: [
-        _MetricCard('Total', '${summary.total}', Icons.apps_rounded,
-            SupervisorTheme.info),
-        _MetricCard('Assigned', '${summary.assigned}',
-            Icons.assignment_turned_in_outlined, SupervisorTheme.accent),
-        _MetricCard('Unassigned', '${summary.unassigned}',
-            Icons.hourglass_empty_rounded, SupervisorTheme.warning),
-        _MetricCard('Service', '${summary.serviced}',
-            Icons.check_circle_outline_rounded, SupervisorTheme.success),
+        SStatRow(children: [
+          tile(_HouseholdFilter.all, 'Total', summary.total,
+              SupervisorTheme.strongText, Icons.apps_rounded),
+          tile(_HouseholdFilter.assigned, 'Assigned', summary.assigned,
+              SupervisorTheme.info, Icons.assignment_turned_in_outlined),
+        ]),
+        const SizedBox(height: 8),
+        SStatRow(children: [
+          tile(_HouseholdFilter.unassigned, 'Unassigned', summary.unassigned,
+              SupervisorTheme.mutedText, Icons.hourglass_empty_rounded),
+          tile(_HouseholdFilter.serviced, 'Serviced', summary.serviced,
+              SupervisorTheme.success, Icons.check_circle_outline_rounded),
+        ]),
       ],
     );
   }
 }
 
-class _MetricCard extends StatelessWidget {
-  const _MetricCard(this.label, this.value, this.icon, this.color);
+/// The same door-sticker template the web admin prints (see
+/// [CustomerQrTemplateCard]) with Share / Save image. The rendered sticker is
+/// captured as a PNG so what is shared matches what is shown; if the capture
+/// fails (e.g. QR image not loaded yet) it falls back to the bare QR image.
+class _QrSheet extends StatefulWidget {
+  const _QrSheet({required this.item});
 
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
+  final SupervisorHousehold item;
+
+  @override
+  State<_QrSheet> createState() => _QrSheetState();
+}
+
+class _QrSheetState extends State<_QrSheet> {
+  final GlobalKey _stickerKey = GlobalKey();
+  bool _busy = false;
+
+  String get _fileName {
+    final id = widget.item.customerId.isNotEmpty
+        ? widget.item.customerId
+        : widget.item.uniqueId;
+    return 'QR_Sticker_$id';
+  }
+
+  Future<void> _share({String? text}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final boundary = _stickerKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      final image = await boundary?.toImage(pixelRatio: 3);
+      final data = await image?.toByteData(format: ui.ImageByteFormat.png);
+      if (!mounted) return;
+      if (data != null) {
+        await shareImageBytes(context,
+            bytes: data.buffer.asUint8List(), fileName: _fileName, text: text);
+      } else {
+        await shareImageFromUrl(context,
+            url: _resolveMediaUrl(widget.item.qrCodeUrl),
+            fileName: _fileName,
+            text: text);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      await shareImageFromUrl(context,
+          url: _resolveMediaUrl(widget.item.qrCodeUrl),
+          fileName: _fileName,
+          text: text);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: SupervisorTheme.cardBorder),
-      ),
-      child: Row(
+    final item = widget.item;
+    return SSheet(
+      title: item.name,
+      subtitle: 'Door QR sticker — same as the printed one',
+      actions: Row(
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
+          Expanded(
+            child: SSecondaryButton(
+              label: 'Save image',
+              icon: Icons.download_rounded,
+              expand: true,
+              onPressed: _busy ? null : () => _share(),
             ),
-            child: Icon(icon, color: color),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: SupervisorTheme.mutedText,
-                  ),
-                ),
-              ],
+            child: SPrimaryButton(
+              label: 'Share',
+              icon: Icons.share_rounded,
+              expand: true,
+              busy: _busy,
+              onPressed: _busy ? null : () => _share(text: item.name),
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _FilterRow extends StatelessWidget {
-  const _FilterRow({
-    required this.filter,
-    required this.onChanged,
-  });
-
-  final _HouseholdFilter filter;
-  final ValueChanged<_HouseholdFilter> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _filterChip('All', _HouseholdFilter.all),
-        _filterChip('Assigned', _HouseholdFilter.assigned),
-        _filterChip('Unassigned', _HouseholdFilter.unassigned),
-        _filterChip('Serviced', _HouseholdFilter.serviced),
-      ],
-    );
-  }
-
-  Widget _filterChip(String label, _HouseholdFilter value) {
-    final selected = filter == value;
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onChanged(value),
-      selectedColor: SupervisorTheme.accentSoft,
-      labelStyle: TextStyle(
-        color: selected ? SupervisorTheme.accent : SupervisorTheme.strongText,
-        fontWeight: FontWeight.w700,
-      ),
-      side: BorderSide(
-        color: selected
-            ? SupervisorTheme.accent.withValues(alpha: 0.3)
-            : SupervisorTheme.cardBorder,
-      ),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-    );
-  }
-}
-
-class _PaginationRow extends StatelessWidget {
-  const _PaginationRow({
-    required this.start,
-    required this.end,
-    required this.total,
-    required this.page,
-    required this.pageCount,
-    required this.onPrevious,
-    required this.onNext,
-  });
-
-  final int start;
-  final int end;
-  final int total;
-  final int page;
-  final int pageCount;
-  final VoidCallback? onPrevious;
-  final VoidCallback? onNext;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Text(
-          '${start + 1}-$end of $total',
-          style: const TextStyle(
-            color: SupervisorTheme.mutedText,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const Spacer(),
-        Text(
-          'Page ${page + 1} / $pageCount',
-          style: const TextStyle(
-            color: SupervisorTheme.mutedText,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          onPressed: onPrevious,
-          icon: const Icon(Icons.chevron_left_rounded),
-        ),
-        IconButton(
-          onPressed: onNext,
-          icon: const Icon(Icons.chevron_right_rounded),
-        ),
-      ],
-    );
-  }
-}
-
-class _HouseholdCard extends StatelessWidget {
-  const _HouseholdCard({
-    required this.item,
-    required this.onViewStatus,
-    this.onShowQr,
-  });
-
-  final SupervisorHousehold item;
-  final VoidCallback onViewStatus;
-  final VoidCallback? onShowQr;
-
-  @override
-  Widget build(BuildContext context) {
-    final statusColor =
-        item.isActive ? SupervisorTheme.success : SupervisorTheme.danger;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: SupervisorTheme.hairline),
-        boxShadow: SupervisorTheme.softShadow,
-      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 10,
-                height: 10,
-                decoration:
-                    BoxDecoration(color: statusColor, shape: BoxShape.circle),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: RepaintBoundary(
+              key: _stickerKey,
+              child: CustomerQrTemplateCard(
+                household: item,
+                qrImageUrl: _resolveMediaUrl(item.qrCodeUrl),
               ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-              ),
-              if (item.isBulkGenerator) ...[
-                const SizedBox(width: 6),
-                const _KindBadge(label: 'Bulk', color: SupervisorTheme.warning),
-              ],
-              if (item.isWithoutQr) ...[
-                const SizedBox(width: 6),
-                const _KindBadge(
-                    label: 'No QR', color: SupervisorTheme.mutedText),
-              ],
-              const Spacer(),
-              if (onShowQr != null) ...[
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: onShowQr,
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    width: 34,
-                    height: 34,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: SupervisorTheme.cardBorder),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(
-                      Icons.qr_code_rounded,
-                      size: 18,
-                      color: SupervisorTheme.strongText,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            item.address,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: SupervisorTheme.mutedText,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            item.scopeLabel,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: SupervisorTheme.mutedText,
             ),
           ),
           if (item.contactNo.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Phone: ${item.contactNo}',
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: SupervisorTheme.info,
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              onPressed: onViewStatus,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: SupervisorTheme.strongText,
-                side: const BorderSide(color: SupervisorTheme.cardBorder),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: const Text(
-                'View status',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bottom sheet showing the same door-sticker template the web admin prints
-/// from Daily Trip Plan / the Households list (see
-/// [CustomerQrTemplateCard]) — not a bare QR code.
-class _QrDialog extends StatelessWidget {
-  const _QrDialog({required this.item});
-
-  final SupervisorHousehold item;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.88,
-      ),
-      decoration: const BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 12),
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: SupervisorTheme.hairline,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.name,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: SupervisorTheme.strongText,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  const Text(
-                    'QR sticker — same as web',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: SupervisorTheme.mutedText,
-                    ),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: 14),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  32,
-                  0,
-                  32,
-                  20 + MediaQuery.viewPaddingOf(context).bottom,
-                ),
-                child: Column(
-                  children: [
-                    CustomerQrTemplateCard(
-                      household: item,
-                      qrImageUrl: _resolveMediaUrl(item.qrCodeUrl),
-                    ),
-                    if (item.contactNo.trim().isNotEmpty) ...[
-                      const SizedBox(height: 14),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: SupervisorTheme.cardBorder),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.phone_rounded,
-                              size: 16,
-                              color: SupervisorTheme.mutedText,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              item.contactNo,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: SupervisorTheme.strongText,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+            SCard(
+              color: SupervisorTheme.surfaceMuted,
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+              child: SPersonRow(
+                name: item.name,
+                subtitle: item.contactNo,
+                phone: item.contactNo,
+                dense: true,
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({required this.message, required this.onRetry});
-
-  final String message;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return SupervisorInfoCard(
-      title: 'Could not load data',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            message,
-            style: const TextStyle(color: SupervisorTheme.mutedText),
-          ),
-          const SizedBox(height: 12),
-          ElevatedButton(
-            onPressed: onRetry,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: SupervisorTheme.accent,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Retry'),
-          ),
         ],
-      ),
-    );
-  }
-}
-
-class _EmptyCard extends StatelessWidget {
-  const _EmptyCard({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return SupervisorInfoCard(
-      title: 'Nothing here yet',
-      child: Text(
-        message,
-        style: const TextStyle(color: SupervisorTheme.mutedText),
       ),
     );
   }
@@ -901,30 +605,3 @@ String _resolveMediaUrl(String path) {
   return '$kOperatorProfileBaseUrl/media/$clean';
 }
 
-/// "Bulk" / "No QR" tag beside a household's name.
-class _KindBadge extends StatelessWidget {
-  const _KindBadge({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-          color: color,
-        ),
-      ),
-    );
-  }
-}

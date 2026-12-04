@@ -5,9 +5,7 @@ import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/screens/attendance/attendancehistory.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_state_views.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_visuals.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// Attendance (oversight) — a staff directory where tapping a staff member
 /// opens their punch records (from the `app_recognized` table via the
@@ -52,7 +50,7 @@ class _SupervisorStaffAttendanceScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = friendlyError(e, fallback: 'Could not load staff attendance.');
         _loading = false;
       });
     }
@@ -86,303 +84,107 @@ class _SupervisorStaffAttendanceScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: const Text('Staff attendance'),
+      appBar: const SAppBar(
+        title: 'Staff attendance',
+        subtitle: 'Today · tap a person for their records',
       ),
-      body: SupervisorPatternBackground(child: _body()),
+      body: _body(),
     );
   }
+
+  static const _statusLabels = {
+    'present': 'Present',
+    'absent': 'Absent',
+    'leave': 'On leave',
+  };
 
   Widget _body() {
-    if (_loading) return const SupervisorLoadingView();
+    if (_loading) return const SLoading();
     if (_error != null) {
-      return SupervisorErrorView(message: _error!, onRetry: _load);
+      return Center(child: SEmpty.error(message: _error!, onAction: _load));
     }
-    if (_summary.presentCount == 0 &&
+    final empty = _summary.presentCount == 0 &&
         _summary.absentCount == 0 &&
-        _summary.leaveCount == 0) {
-      return SupervisorEmptyView(
-        message: 'No staff found.',
-        icon: Icons.groups_rounded,
-        onRefresh: _load,
-      );
-    }
-
+        _summary.leaveCount == 0;
     final list = _filtered;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-          child: Row(
-            children: [
-              Expanded(
-                child: _StatusCard(
-                  label: 'Present',
-                  value: _summary.presentCount,
-                  active: _activeFilter == 'present',
-                  tint: const Color(0xFF0F8A58),
-                  onTap: () => setState(() => _activeFilter = 'present'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _StatusCard(
-                  label: 'Absent',
-                  value: _summary.absentCount,
-                  active: _activeFilter == 'absent',
-                  tint: SupervisorTheme.attendanceAlert,
-                  onTap: () => setState(() => _activeFilter = 'absent'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _StatusCard(
-                  label: 'On leave',
-                  value: _summary.leaveCount,
-                  active: _activeFilter == 'leave',
-                  tint: const Color(0xFFE0A11B),
-                  onTap: () => setState(() => _activeFilter = 'leave'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: TextField(
-            onChanged: (v) => setState(() => _query = v),
-            cursorColor: SupervisorTheme.accent,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: SupervisorTheme.strongText,
+    Widget tile(String key, int n, Color color, IconData icon) => SStatTile(
+          value: '$n',
+          label: _statusLabels[key]!,
+          color: color,
+          icon: icon,
+          selected: _activeFilter == key,
+          onTap: () => setState(() => _activeFilter = key),
+        );
+
+    return RefreshIndicator(
+      color: SupervisorTheme.accent,
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+            16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+        children: [
+          if (empty)
+            const SCard(
+              child: SEmpty(icon: Icons.groups_rounded, title: 'No staff found'),
+            )
+          else ...[
+            SStatRow(children: [
+              tile('present', _summary.presentCount, SupervisorTheme.success,
+                  Icons.check_circle_outline_rounded),
+              tile('absent', _summary.absentCount, SupervisorTheme.danger,
+                  Icons.cancel_outlined),
+              tile('leave', _summary.leaveCount, SupervisorTheme.warning,
+                  Icons.beach_access_outlined),
+            ]),
+            const SizedBox(height: 12),
+            SSearchField(
+              hint: 'Search name, role or ID',
+              initialValue: _query,
+              onChanged: (v) => setState(() => _query = v),
             ),
-            decoration: InputDecoration(
-              hintText: 'Search staff…',
-              hintStyle: const TextStyle(
-                fontWeight: FontWeight.w500,
-                color: SupervisorTheme.mutedText,
-              ),
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              isDense: true,
-              filled: true,
-              fillColor: SupervisorTheme.surface,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(
-                    color: SupervisorTheme.hairline.withValues(alpha: 0.6)),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(
-                    color: SupervisorTheme.hairline.withValues(alpha: 0.6)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide:
-                    const BorderSide(color: SupervisorTheme.accent, width: 1.4),
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            color: SupervisorTheme.accent,
-            onRefresh: _load,
-            child: list.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 32, 16, 120),
-                    children: [
-                      Center(
-                        child: Text(
-                          _activeFilter == 'leave'
-                              ? 'No staff on leave.'
-                              : 'No staff in this list.',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: SupervisorTheme.mutedText,
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
-                    itemCount: list.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _StaffRow(
-                      staff: list[i],
-                      onTap: () => _openRecords(list[i]),
-                    ),
-                  ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({
-    required this.label,
-    required this.value,
-    required this.active,
-    required this.tint,
-    required this.onTap,
-  });
-
-  final String label;
-  final int value;
-  final bool active;
-  final Color tint;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          decoration: BoxDecoration(
-            color:
-                active ? tint.withValues(alpha: 0.14) : SupervisorTheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: active
-                  ? tint.withValues(alpha: 0.42)
-                  : SupervisorTheme.hairline.withValues(alpha: 0.6),
-            ),
-            boxShadow: SupervisorTheme.softShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$value',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: active ? tint : SupervisorTheme.strongText,
+            const SizedBox(height: 12),
+            SSectionHeader(
+                title: _statusLabels[_activeFilter] ?? 'Staff',
+                count: list.length),
+            if (list.isEmpty)
+              SCard(
+                child: SEmpty(
+                  icon: Icons.person_search_outlined,
+                  title: _query.trim().isNotEmpty
+                      ? 'No staff match "$_query"'
+                      : _activeFilter == 'leave'
+                          ? 'Nobody on leave'
+                          : 'Nobody in this list',
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: active ? tint : SupervisorTheme.mutedText,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StaffRow extends StatelessWidget {
-  const _StaffRow({required this.staff, required this.onTap});
-
-  final SupervisorStaff staff;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final initials = staff.name.isNotEmpty ? staff.name[0].toUpperCase() : '?';
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: SupervisorTheme.cardRadius,
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: SupervisorTheme.surface,
-            borderRadius: SupervisorTheme.cardRadius,
-            border: Border.all(
-                color: SupervisorTheme.hairline.withValues(alpha: 0.6)),
-            boxShadow: SupervisorTheme.softShadow,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: [
-                      SupervisorTheme.accent.withValues(alpha: 0.22),
-                      SupervisorTheme.accent.withValues(alpha: 0.10),
-                    ],
-                  ),
-                  border: Border.all(
-                      color: SupervisorTheme.accent.withValues(alpha: 0.4)),
-                ),
-                child: Text(
-                  initials,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.accentDeep,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
+              )
+            else
+              SCard(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      staff.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: SupervisorTheme.strongText,
+                    for (final (i, s) in list.indexed) ...[
+                      if (i > 0)
+                        const Divider(
+                            height: 1, color: SupervisorTheme.hairline),
+                      SPersonRow(
+                        name: s.name,
+                        subtitle: [
+                          if (s.designation.isNotEmpty) s.designation,
+                          if (s.role.isNotEmpty) s.role,
+                          if (s.empId.isNotEmpty) 'ID ${s.empId}',
+                        ].join(' · '),
+                        trailing: SAttendanceChip(
+                            _statusLabels[_activeFilter] ?? s.attendanceStatus),
+                        onTap: () => _openRecords(s),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      [
-                        if (staff.designation.isNotEmpty) staff.designation,
-                        if (staff.role.isNotEmpty) staff.role,
-                      ].join('  •  '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: SupervisorTheme.mutedText,
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              const Icon(Icons.event_note_rounded,
-                  size: 18, color: SupervisorTheme.accent),
-              const SizedBox(width: 4),
-              const Icon(Icons.chevron_right_rounded,
-                  size: 18, color: SupervisorTheme.mutedText),
-            ],
-          ),
-        ),
+          ],
+        ],
       ),
     );
   }

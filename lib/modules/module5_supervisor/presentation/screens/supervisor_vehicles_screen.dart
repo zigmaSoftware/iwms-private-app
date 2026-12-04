@@ -7,12 +7,15 @@ import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_mode
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/logic/supervisor_bloc.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_assignment_vehicle_marker_screen.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_assignment_picker_dialog.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_state_views.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_visuals.dart';
 import 'package:iwms_private_app/shared/widgets/crew_avatar_stack.dart';
 
+enum _VehicleFilter { all, onTrip, idle, inactive }
+
+/// Every vehicle under this supervisor: search, an All / On trip / Idle /
+/// Inactive switch, and one card per vehicle with plate, type, state, crew,
+/// trips today and bin / household weights (tap for the stop list).
 class SupervisorVehiclesScreen extends StatefulWidget {
   const SupervisorVehiclesScreen({super.key});
 
@@ -27,6 +30,8 @@ class _SupervisorVehiclesScreenState extends State<SupervisorVehiclesScreen> {
   bool _loading = true;
   String? _error;
   Map<String, SupervisorVehicle> _vehiclesByNo = const {};
+  _VehicleFilter _filter = _VehicleFilter.all;
+  String _query = '';
 
   @override
   void initState() {
@@ -50,70 +55,117 @@ class _SupervisorVehiclesScreenState extends State<SupervisorVehiclesScreen> {
         };
         _loading = false;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'Failed to load vehicles';
+        _error = friendlyError(e, fallback: 'Could not load vehicles.');
         _loading = false;
       });
     }
+  }
+
+  Future<void> _refreshAll(BuildContext context) async {
+    final bloc = context.read<SupervisorBloc>();
+    await Future.wait([
+      _load(),
+      () async {
+        bloc.add(const SupervisorRefreshRequested());
+      }(),
+    ]);
+  }
+
+  bool _matches(_VehicleCardData v, _VehicleFilter f) => switch (f) {
+        _VehicleFilter.all => true,
+        _VehicleFilter.onTrip => v.isActive && v.onTrip,
+        _VehicleFilter.idle => v.isActive && !v.onTrip,
+        _VehicleFilter.inactive => !v.isActive,
+      };
+
+  bool _matchesQuery(_VehicleCardData v) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return [v.vehicleNo, v.vehicleType, v.locationText, v.driverName, v.operatorName]
+        .any((s) => s.toLowerCase().contains(q));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: AppBar(
-        backgroundColor: SupervisorTheme.primary,
-        foregroundColor: Colors.white,
-        title: const Text('Vehicles'),
-      ),
-      body: SupervisorPatternBackground(
-        child: BlocBuilder<SupervisorBloc, SupervisorState>(
-          builder: (context, state) {
-            if (_loading) return const SupervisorLoadingView();
-            if (_error != null) {
-              return SupervisorErrorView(message: _error!, onRetry: _load);
-            }
-            final items = _buildItems(state.assignments);
-            if (items.isEmpty) {
-              return SupervisorEmptyView(
-                message: 'No vehicles assigned to this supervisor.',
-                icon: Icons.local_shipping_outlined,
-                onRefresh: () async {
-                  await Future.wait([
-                    _load(),
-                    () async {
-                      context.read<SupervisorBloc>().add(
-                            const SupervisorRefreshRequested(),
-                          );
-                    }(),
-                  ]);
-                },
-              );
-            }
-            return RefreshIndicator(
-              color: SupervisorTheme.accent,
-              onRefresh: () async {
-                await Future.wait([
-                  _load(),
-                  () async {
-                    context.read<SupervisorBloc>().add(
-                          const SupervisorRefreshRequested(),
-                        );
-                  }(),
-                ]);
-              },
-              child: ListView.separated(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 120),
-                itemCount: items.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 12),
-                itemBuilder: (_, i) => _VehicleCard(item: items[i]),
-              ),
-            );
-          },
-        ),
+      appBar: const SAppBar(title: 'Vehicles'),
+      body: BlocBuilder<SupervisorBloc, SupervisorState>(
+        builder: (context, state) {
+          if (_loading) return const SLoading();
+          if (_error != null) {
+            return Center(child: SEmpty.error(message: _error!, onAction: _load));
+          }
+          final items = _buildItems(state.assignments);
+          final shown = items
+              .where(_matchesQuery)
+              .where((v) => _matches(v, _filter))
+              .toList();
+          return RefreshIndicator(
+            color: SupervisorTheme.accent,
+            onRefresh: () => _refreshAll(context),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                  16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+              children: [
+                if (items.isEmpty)
+                  const SCard(
+                    child: SEmpty(
+                      icon: Icons.local_shipping_outlined,
+                      title: 'No vehicles yet',
+                      message: 'No vehicles are assigned to you.',
+                    ),
+                  )
+                else ...[
+                  SSearchField(
+                    hint: 'Search plate, type, area or driver',
+                    initialValue: _query,
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                  const SizedBox(height: 12),
+                  SSegmented<_VehicleFilter>(
+                    scrollable: true,
+                    selected: _filter,
+                    onChanged: (f) => setState(() => _filter = f),
+                    segments: [
+                      for (final (f, label) in const [
+                        (_VehicleFilter.all, 'All'),
+                        (_VehicleFilter.onTrip, 'On trip'),
+                        (_VehicleFilter.idle, 'Idle'),
+                        (_VehicleFilter.inactive, 'Inactive'),
+                      ])
+                        SSegment(f, label,
+                            count: items
+                                .where(_matchesQuery)
+                                .where((v) => _matches(v, f))
+                                .length),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (shown.isEmpty)
+                    SCard(
+                      child: SEmpty(
+                        icon: Icons.search_off_rounded,
+                        title: _query.isEmpty
+                            ? 'No vehicles in this view'
+                            : 'No vehicles match "$_query"',
+                      ),
+                    )
+                  else
+                    for (final item in shown)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _VehicleCard(item: item),
+                      ),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -243,6 +295,8 @@ class _VehicleCardData {
   final OperatorTripCrew? crew;
   final String driverName;
   final String operatorName;
+
+  bool get onTrip => assignments.any((a) => a.isInProgress);
 }
 
 class _VehicleStopDetail {
@@ -273,245 +327,146 @@ class _VehicleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final inProgress = item.assignments.any((a) => a.isInProgress);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: SupervisorTheme.cardRadius,
-        onTap: () => _showTrips(context),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: inProgress
-                ? SupervisorTheme.info.withValues(alpha: 0.06)
-                : SupervisorTheme.surface,
-            borderRadius: SupervisorTheme.cardRadius,
-            border: Border.all(
-              color: inProgress
-                  ? SupervisorTheme.info.withValues(alpha: 0.28)
-                  : SupervisorTheme.hairline.withValues(alpha: 0.6),
-            ),
-            boxShadow: SupervisorTheme.softShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final (tone, stateLabel) = !item.isActive
+        ? (SupervisorTone.neutral, 'Inactive')
+        : item.onTrip
+            ? (SupervisorTone.running, 'On trip')
+            : (SupervisorTone.done, 'Idle');
+    final tripCount = item.assignments.length;
+    final crewName =
+        item.driverName.isNotEmpty ? item.driverName : item.operatorName;
+    final hasCrew = item.crew != null &&
+        (item.crew!.driver != null ||
+            item.crew!.operator != null ||
+            item.crew!.extraOperators.isNotEmpty);
+    final map = _mapAssignment;
+    return SCard(
+      onTap: () => _showTrips(context),
+      edgeColor: tone.color,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: SupervisorTheme.info.withValues(alpha: 0.12),
-                      borderRadius: SupervisorTheme.chipRadius,
-                    ),
-                    child: const Icon(
-                      Icons.local_shipping_rounded,
-                      size: 18,
-                      color: SupervisorTheme.info,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.vehicleNo,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: SupervisorTheme.strongText,
-                          ),
-                        ),
-                        if (item.vehicleType.isNotEmpty ||
-                            item.locationText.isNotEmpty)
-                          const SizedBox(height: 3),
-                        if (item.vehicleType.isNotEmpty)
-                          Text(
-                            item.vehicleType,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: SupervisorTheme.mutedText,
-                            ),
-                          ),
-                        if (item.locationText.isNotEmpty)
-                          Text(
-                            item.locationText,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: SupervisorTheme.mutedText,
-                            ),
-                          ),
-                        if (item.crew != null &&
-                            (item.crew!.driver != null ||
-                                item.crew!.operator != null ||
-                                item.crew!.extraOperators.isNotEmpty)) ...[
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              CrewAvatarStack(
-                                crew: item.crew!,
-                                size: 24,
-                                overlap: 13,
-                                borderColor: SupervisorTheme.surface,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  item.driverName.isNotEmpty
-                                      ? item.driverName
-                                      : item.operatorName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: SupervisorTheme.strongText,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Locate vehicle',
-                    onPressed: _mapAssignment == null
-                        ? null
-                        : () => _openVehicleMap(
-                              context,
-                              assignment: _mapAssignment!,
-                            ),
-                    icon: const Icon(
-                      Icons.my_location_rounded,
-                      color: SupervisorTheme.accent,
-                    ),
-                  ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (item.isActive
-                              ? SupervisorTheme.success
-                              : SupervisorTheme.mutedText)
-                          .withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      item.isActive ? 'ACTIVE' : 'INACTIVE',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: item.isActive
-                            ? SupervisorTheme.success
-                            : SupervisorTheme.mutedText,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _WeightPill(
-                    label: 'Bin',
-                    value: '${item.binWeightKg.toStringAsFixed(2)} kg',
-                    color: SupervisorTheme.info,
-                    onTap: () => _showWasteDetails(
-                      context,
-                      title: '${item.vehicleNo} • Bin collection',
-                      stops: item.binStops,
-                      color: SupervisorTheme.info,
-                    ),
-                  ),
-                  _WeightPill(
-                    label: 'Household',
-                    value: '${item.householdWeightKg.toStringAsFixed(2)} kg',
-                    color: SupervisorTheme.success,
-                    onTap: () => _showWasteDetails(
-                      context,
-                      title: '${item.vehicleNo} • Household collection',
-                      stops: item.householdStops,
-                      color: SupervisorTheme.success,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  _MetaChip(
-                    icon: Icons.route_rounded,
-                    label:
-                        '${item.assignments.length} trip${item.assignments.length == 1 ? '' : 's'}',
-                  ),
-                  if (item.capacity != null)
-                    _MetaChip(
-                      icon: Icons.scale_rounded,
-                      label: '${item.capacity!.toStringAsFixed(0)} kg',
-                    ),
-                  if (item.fuelType.isNotEmpty)
-                    _MetaChip(
-                      icon: Icons.local_gas_station_rounded,
-                      label: item.fuelType,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _showTrips(context),
-                      icon: const Icon(Icons.visibility_outlined, size: 16),
-                      label: const Text('View trips'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: SupervisorTheme.accent,
-                        side: BorderSide(
-                          color: SupervisorTheme.accent.withValues(alpha: 0.4),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: SupervisorTheme.chipRadius,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _mapAssignment == null
-                          ? null
-                          : () => _openVehicleMap(
-                                context,
-                                assignment: _mapAssignment!,
-                              ),
-                      icon: const Icon(Icons.map_outlined, size: 16),
-                      label: const Text('View on map'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: SupervisorTheme.info,
-                        side: BorderSide(
-                          color: SupervisorTheme.info.withValues(alpha: 0.35),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: SupervisorTheme.chipRadius,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              SPlateChip(item.vehicleNo),
+              const Spacer(),
+              SPill(
+                label: stateLabel,
+                color: tone.color,
+                soft: tone.soft,
+                dot: true,
               ),
             ],
           ),
-        ),
+          if (item.vehicleType.isNotEmpty || item.locationText.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              [item.vehicleType, item.locationText]
+                  .where((v) => v.isNotEmpty)
+                  .join(' · '),
+              style: SupervisorText.label.copyWith(fontSize: 15),
+            ),
+          ],
+          if (hasCrew) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                CrewAvatarStack(
+                  crew: item.crew!,
+                  size: 28,
+                  overlap: 14,
+                  borderColor: SupervisorTheme.surface,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    crewName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: SupervisorText.label
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              SInfoChip(
+                icon: Icons.route_rounded,
+                label: '$tripCount trip${tripCount == 1 ? '' : 's'} today',
+              ),
+              if (item.capacity != null)
+                SInfoChip(
+                  icon: Icons.scale_rounded,
+                  label: '${item.capacity!.toStringAsFixed(0)} kg capacity',
+                ),
+              if (item.fuelType.isNotEmpty)
+                SInfoChip(
+                    icon: Icons.local_gas_station_rounded,
+                    label: item.fuelType),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _WeightTile(
+                  label: 'Bin',
+                  kg: item.binWeightKg,
+                  color: SupervisorTheme.info,
+                  onTap: () => _showWasteDetails(
+                    context,
+                    title: '${item.vehicleNo} · Bin collection',
+                    stops: item.binStops,
+                    color: SupervisorTheme.info,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _WeightTile(
+                  label: 'Household',
+                  kg: item.householdWeightKg,
+                  color: SupervisorTheme.success,
+                  onTap: () => _showWasteDetails(
+                    context,
+                    title: '${item.vehicleNo} · Household collection',
+                    stops: item.householdStops,
+                    color: SupervisorTheme.success,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SSecondaryButton(
+                  label: 'Trips',
+                  icon: Icons.list_alt_rounded,
+                  expand: true,
+                  onPressed: () => _showTrips(context),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SPrimaryButton(
+                  label: 'Map',
+                  icon: Icons.map_outlined,
+                  expand: true,
+                  onPressed: map == null
+                      ? null
+                      : () => _openVehicleMap(context, assignment: map),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -530,8 +485,8 @@ class _VehicleCard extends StatelessWidget {
     BuildContext context, {
     required SupervisorAssignment assignment,
   }) {
-    Navigator.of(context).push(_VehicleMapRoute(
-      child: SupervisorAssignmentVehicleMarkerScreen(
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SupervisorAssignmentVehicleMarkerScreen(
         title: item.vehicleNo,
         assignmentId: assignment.uniqueId,
       ),
@@ -544,21 +499,73 @@ class _VehicleCard extends StatelessWidget {
     required List<_VehicleStopDetail> stops,
     required Color color,
   }) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _VehicleWasteDialog(
-        title: title,
-        color: color,
-        stops: stops,
+    SSheet.show<void>(
+      context,
+      builder: (_) => _VehicleWasteSheet(title: title, color: color, stops: stops),
+    );
+  }
+}
+
+class _WeightTile extends StatelessWidget {
+  const _WeightTile({
+    required this.label,
+    required this.kg,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final double kg;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: SupervisorTheme.surfaceMuted,
+      borderRadius: SupervisorTheme.controlRadius,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: SupervisorTheme.controlRadius,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label, style: SupervisorText.caption),
+                      Text('${kg.toStringAsFixed(1)} kg',
+                          style: SupervisorText.label.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ])),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded,
+                    size: 20, color: SupervisorTheme.faintText),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-class _VehicleWasteDialog extends StatelessWidget {
-  const _VehicleWasteDialog({
+class _VehicleWasteSheet extends StatelessWidget {
+  const _VehicleWasteSheet({
     required this.title,
     required this.color,
     required this.stops,
@@ -574,317 +581,74 @@ class _VehicleWasteDialog extends StatelessWidget {
       0,
       (sum, item) => sum + (item.stop.collectedWeightKg ?? 0),
     );
-    return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: const TextScaler.linear(1.0),
-      ),
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.84,
-        ),
-        decoration: const BoxDecoration(
-          color: SupervisorTheme.surface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 12),
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: SupervisorTheme.hairline,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+    return SSheet(
+      title: title,
+      subtitle: '${stops.length} stops · ${totalWeight.toStringAsFixed(2)} kg',
+      child: stops.isEmpty
+          ? const SEmpty(
+              icon: Icons.inventory_2_outlined,
+              title: 'No stops yet',
+            )
+          : Column(
+              children: [
+                for (final (i, item) in stops.indexed) ...[
+                  if (i > 0)
+                    const Divider(height: 1, color: SupervisorTheme.hairline),
+                  _stopRow(item),
+                ],
+              ],
+            ),
+    );
+  }
+
+  Widget _stopRow(_VehicleStopDetail item) {
+    final tone = SupervisorStatuses.toneOf(item.stop.status);
+    final weightText = item.stop.isCollected
+        ? '${(item.stop.collectedWeightKg ?? 0).toStringAsFixed(2)} kg'
+        : '—';
+    final reason = (item.stop.statusReason ?? '').trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(tone.icon, color: tone.color, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item.stop.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: SupervisorText.label
+                        .copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(
+                  [item.assignmentName, if (item.tripCode.isNotEmpty) 'Trip ${item.tripCode}']
+                      .where((v) => v.trim().isNotEmpty)
+                      .join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: SupervisorText.caption,
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
+                if (reason.isNotEmpty)
+                  Text(reason,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: SupervisorTheme.strongText,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${stops.length} stops • ${totalWeight.toStringAsFixed(2)} kg',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: SupervisorTheme.mutedText,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: stops.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'No stops available.',
-                          style: TextStyle(
-                            color: SupervisorTheme.mutedText,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: EdgeInsets.fromLTRB(
-                          20,
-                          0,
-                          20,
-                          20 + MediaQuery.viewPaddingOf(context).bottom,
-                        ),
-                        itemCount: stops.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (_, i) {
-                          final item = stops[i];
-                          final tone = _statusTone(item.stop.status);
-                          final weightText = item.stop.isCollected
-                              ? '${(item.stop.collectedWeightKg ?? 0).toStringAsFixed(2)} kg'
-                              : '—';
-                          return Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: tone.color.withValues(alpha: 0.18),
-                              ),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(tone.icon, color: tone.color, size: 20),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              item.stop.name,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w800,
-                                                color:
-                                                    SupervisorTheme.strongText,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            weightText,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w800,
-                                              color: item.stop.isCollected
-                                                  ? color
-                                                  : SupervisorTheme.mutedText,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        item.assignmentName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: SupervisorTheme.mutedText,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'Trip: ${item.tripCode}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          color: SupervisorTheme.mutedText,
-                                        ),
-                                      ),
-                                      if ((item.stop.statusReason ?? '')
-                                          .trim()
-                                          .isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          item.stop.statusReason!.trim(),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: SupervisorTheme.mutedText,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
+                      style: SupervisorText.caption),
+              ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusTone {
-  const _StatusTone(this.icon, this.color);
-
-  final IconData icon;
-  final Color color;
-}
-
-_StatusTone _statusTone(String status) {
-  final normalized = status.trim().toLowerCase();
-  if (normalized == 'collected') {
-    return const _StatusTone(
-        Icons.check_circle_rounded, SupervisorTheme.success);
-  }
-  if (normalized == 'collect later') {
-    return const _StatusTone(Icons.schedule_rounded, SupervisorTheme.warning);
-  }
-  if (normalized == 'not available' ||
-      normalized == 'skipped' ||
-      normalized == 'missed' ||
-      normalized == 'not collected') {
-    return const _StatusTone(Icons.cancel_rounded, SupervisorTheme.danger);
-  }
-  return const _StatusTone(
-    Icons.radio_button_unchecked_rounded,
-    SupervisorTheme.mutedText,
-  );
-}
-
-class _VehicleMapRoute extends PageRouteBuilder<void> {
-  _VehicleMapRoute({required Widget child})
-      : super(
-          transitionDuration: const Duration(milliseconds: 320),
-          reverseTransitionDuration: const Duration(milliseconds: 240),
-          pageBuilder: (_, __, ___) => child,
-          transitionsBuilder: (_, animation, __, child) {
-            final curved = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
-            );
-            return FadeTransition(
-              opacity: curved,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-                child: child,
-              ),
-            );
-          },
-        );
-}
-
-class _WeightPill extends StatelessWidget {
-  const _WeightPill({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: color.withValues(alpha: 0.18)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.scale_rounded, size: 14, color: color),
-              const SizedBox(width: 6),
-              Text(
-                '$label ',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: color,
-                ),
-              ),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 12,
+          const SizedBox(width: 8),
+          Text(weightText,
+              style: SupervisorText.label.copyWith(
                   fontWeight: FontWeight.w800,
-                  color: SupervisorTheme.strongText,
-                ),
-              ),
-            ],
-          ),
-        ),
+                  color: item.stop.isCollected
+                      ? color
+                      : SupervisorTheme.mutedText)),
+        ],
       ),
-    );
-  }
-}
-
-class _MetaChip extends StatelessWidget {
-  const _MetaChip({
-    required this.icon,
-    required this.label,
-  });
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 15, color: SupervisorTheme.mutedText),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: SupervisorTheme.strongText,
-          ),
-        ),
-      ],
     );
   }
 }

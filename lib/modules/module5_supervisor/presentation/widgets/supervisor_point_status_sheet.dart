@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
-import 'package:iwms_private_app/modules/module5_supervisor/presentation/theme/supervisor_theme.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/kit/kit.dart';
 
 /// One trip's servicing of a point/household: the stop plus which trip it
 /// belongs to.
@@ -43,10 +43,8 @@ class SupervisorPointStatusSheet extends StatelessWidget {
     required List<SupervisorPointVisit> visits,
     VoidCallback? onViewMap,
   }) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    return SSheet.show<void>(
+      context,
       builder: (_) => SupervisorPointStatusSheet(
         title: title,
         subtitle: subtitle,
@@ -63,104 +61,41 @@ class SupervisorPointStatusSheet extends StatelessWidget {
         .fold<double>(0, (sum, v) => sum + (v.stop.collectedWeightKg ?? 0));
     final servicedCount = visits.where((v) => v.stop.isCollected).length;
 
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      decoration: const BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    return SSheet(
+      title: title,
+      subtitle: subtitle.trim().isEmpty ? null : subtitle,
+      actions: onViewMap == null
+          ? null
+          : SSecondaryButton(
+              label: 'View on map',
+              icon: Icons.map_outlined,
+              expand: true,
+              onPressed: onViewMap,
+            ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 12),
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: SupervisorTheme.hairline,
-                borderRadius: BorderRadius.circular(2),
+          if (visits.isEmpty)
+            const SEmpty(
+              icon: Icons.event_busy_outlined,
+              title: 'Not on any trip today',
+              message: 'This stop is not assigned to a trip today.',
+            )
+          else ...[
+            SBanner(
+              tone: servicedCount == 0
+                  ? SupervisorTone.neutral
+                  : SupervisorTone.done,
+              message:
+                  _summaryLine(servicedCount, visits.length, collectedTotal),
+            ),
+            const SizedBox(height: 12),
+            for (final v in visits)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _VisitRow(visit: v),
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: SupervisorTheme.strongText,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: SupervisorTheme.mutedText,
-                  ),
-                ),
-                if (visits.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _summaryLine(servicedCount, visits.length, collectedTotal),
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: SupervisorTheme.strongText,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          Flexible(
-            child: visits.isEmpty
-                ? _emptyState()
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    shrinkWrap: true,
-                    itemCount: visits.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _VisitRow(visit: visits[i]),
-                  ),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              16,
-              20,
-              16 + MediaQuery.viewPaddingOf(context).bottom,
-            ),
-            child: onViewMap == null
-                ? const SizedBox.shrink()
-                : SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: onViewMap,
-                      icon: const Icon(Icons.map_outlined, size: 18),
-                      label: const Text('View on map'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: SupervisorTheme.accent,
-                        side: BorderSide(
-                          color: SupervisorTheme.accent.withValues(alpha: 0.4),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: SupervisorTheme.chipRadius,
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
+          ],
         ],
       ),
     );
@@ -173,29 +108,6 @@ class SupervisorPointStatusSheet extends StatelessWidget {
     }
     return 'Collected on $serviced of $trips · ${kg.toStringAsFixed(2)} kg';
   }
-
-  Widget _emptyState() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-      child: Row(
-        children: [
-          const Icon(Icons.event_busy_outlined,
-              size: 18, color: SupervisorTheme.mutedText),
-          const SizedBox(width: 10),
-          const Expanded(
-            child: Text(
-              'Not assigned to any trip today.',
-              style: TextStyle(
-                fontSize: 13,
-                color: SupervisorTheme.mutedText,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _VisitRow extends StatelessWidget {
@@ -206,20 +118,16 @@ class _VisitRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stop = visit.stop;
-    final tone = _StopTone.of(stop);
+    final (label, tone) = _toneOf(stop);
 
-    return Container(
+    return SCard(
+      edgeColor: tone.color,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: SupervisorTheme.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tone.color.withValues(alpha: 0.28)),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(tone.icon, color: tone.color, size: 20),
-          const SizedBox(width: 10),
+          SIconSquare(icon: tone.icon, color: tone.color, soft: tone.soft),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -228,12 +136,11 @@ class _VisitRow extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        tone.label,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: tone.color,
-                        ),
+                        label,
+                        style: SupervisorText.label.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: tone.color),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -241,9 +148,9 @@ class _VisitRow extends StatelessWidget {
                       stop.isCollected
                           ? '${(stop.collectedWeightKg ?? 0).toStringAsFixed(2)} kg'
                           : '—',
-                      style: TextStyle(
-                        fontSize: 13,
+                      style: SupervisorText.label.copyWith(
                         fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: stop.isCollected
                             ? SupervisorTheme.strongText
                             : SupervisorTheme.mutedText,
@@ -251,36 +158,25 @@ class _VisitRow extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 2),
                 Text(
-                  'Trip: ${visit.tripCode}',
+                  'Trip ${visit.tripCode}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: SupervisorTheme.mutedText,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: SupervisorText.caption,
                 ),
-                if (stop.isCollected && stop.collectedAt != null) ...[
-                  const SizedBox(height: 2),
+                if (stop.isCollected && stop.collectedAt != null)
                   Text(
                     'Collected at ${_formatTime(stop.collectedAt!)}',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: SupervisorTheme.mutedText,
-                    ),
+                    style: SupervisorText.caption,
                   ),
-                ],
                 if ((stop.statusReason ?? '').trim().isNotEmpty) ...[
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
                     '"${stop.statusReason!.trim()}"',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontStyle: FontStyle.italic,
-                      color: SupervisorTheme.mutedText,
-                    ),
+                    style: SupervisorText.caption.copyWith(
+                        fontStyle: FontStyle.italic,
+                        color: SupervisorTheme.strongText),
                   ),
                 ],
               ],
@@ -296,45 +192,17 @@ class _VisitRow extends StatelessWidget {
     final m = dt.minute.toString().padLeft(2, '0');
     return '$h:$m';
   }
-}
 
-class _StopTone {
-  const _StopTone(this.label, this.color, this.icon);
-
-  final String label;
-  final Color color;
-  final IconData icon;
-
-  static _StopTone of(SupervisorStop stop) {
-    if (stop.isCollected) {
-      return const _StopTone(
-        'Collected',
-        SupervisorTheme.success,
-        Icons.check_circle_rounded,
-      );
-    }
+  static (String, SupervisorTone) _toneOf(SupervisorStop stop) {
+    if (stop.isCollected) return ('Collected', SupervisorTone.done);
     final s = stop.status.trim().toLowerCase();
-    if (s == 'collect later') {
-      return const _StopTone(
-        'Collect Later',
-        SupervisorTheme.warning,
-        Icons.schedule_rounded,
-      );
-    }
+    if (s == 'collect later') return ('Collect later', SupervisorTone.waiting);
     if (s == 'not available' ||
         s == 'skipped' ||
         s == 'missed' ||
         s == 'not collected') {
-      return const _StopTone(
-        'Not Available',
-        SupervisorTheme.danger,
-        Icons.cancel_rounded,
-      );
+      return ('Not available', SupervisorTone.problem);
     }
-    return const _StopTone(
-      'Pending',
-      SupervisorTheme.info,
-      Icons.pending_outlined,
-    );
+    return ('Pending', SupervisorTone.neutral);
   }
 }

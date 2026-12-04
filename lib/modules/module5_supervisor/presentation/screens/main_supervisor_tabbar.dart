@@ -134,13 +134,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
           value: bloc,
           child: Scaffold(
             backgroundColor: SupervisorTheme.background,
-            appBar: AppBar(
-              backgroundColor: SupervisorTheme.surface,
-              foregroundColor: SupervisorTheme.strongText,
-              surfaceTintColor: Colors.transparent,
-              elevation: 0,
-              title: const Text('Crew on duty', style: SupervisorText.heading),
-            ),
+            appBar: const SAppBar(title: 'Crew on duty'),
             body: const attendance.SupervisorAttendanceScreen(),
           ),
         ),
