@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/captain_theme.dart';
+import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/driver_extra_collection.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/driver_report_delay_sheet.dart';
+import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/driver_weighment_screen.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/driver_vehicle_breakdown_flow.dart';
 
-/// The driver header's danger button opens this — a grid of report actions.
-/// "Vehicle breakdown" and "Report delay" are wired; the rest are placeholders.
+/// The driver header's action button opens this — a grid of trip actions:
+/// Extra collection and Weigh first (the everyday ones), then the reports.
+/// "Extra staff", "Emergency" and "Others" are still placeholders.
 class DriverReportActionsSheet extends StatelessWidget {
   const DriverReportActionsSheet({super.key});
 
@@ -45,7 +48,7 @@ class DriverReportActionsSheet extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
               child: Text(
-                'Report an issue',
+                'Trip actions',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
@@ -68,6 +71,27 @@ class DriverReportActionsSheet extends StatelessWidget {
                 mainAxisSpacing: 12,
                 childAspectRatio: 1.3,
                 children: [
+                  // Every stop done and room left: ask the supervisor for
+                  // nearby stops from other crews' trips.
+                  _ActionCard(
+                    icon: Icons.add_circle_outline_rounded,
+                    label: 'Extra',
+                    color: CaptainTheme.accent,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      DriverExtraCollectionSheet.show(context);
+                    },
+                  ),
+                  // Weighbridge ticket: photo/upload → read → confirm.
+                  _ActionCard(
+                    icon: Icons.scale_rounded,
+                    label: 'Weigh',
+                    color: CaptainTheme.success,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      DriverWeighmentScreen.push(context);
+                    },
+                  ),
                   _ActionCard(
                     icon: Icons.car_repair_rounded,
                     label: 'Vehicle breakdown',
@@ -168,7 +192,7 @@ class _ActionCard extends StatelessWidget {
                 label,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w700,
                   color: CaptainTheme.strongText,
                 ),

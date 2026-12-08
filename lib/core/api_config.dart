@@ -182,6 +182,20 @@ class ApiConfig {
   static String operatorTripEnd(String assignmentId) =>
       '$operatorTripLifecycle$assignmentId/end/';
 
+  /// GET the trip's latest extra-collection request / POST a new one (every
+  /// stop done, vehicle has room). helpDoc 14-extra-collection.md.
+  static String operatorTripExtraCollection(String assignmentId) =>
+      '$operatorTripLifecycle$assignmentId/extra-collection/';
+
+  /// Supervisor side of extra collection: list, nearby-stops, assign, decline.
+  static const String extraCollectionRequests =
+      '${desktopBase}schedule-operations/extra-collection-requests/';
+
+  /// Weighbridge weighments of a trip's secondary bins: trip-state,
+  /// read-slip (OCR prefill), create.
+  static const String tripWeighments =
+      '${desktopBase}schedule-operations/trip-weighments/';
+
   // ORS key is sourced from build-time env (`VITE_ORS_API_KEY`).
   static const String orsApiKey = kOrsApiKey;
 

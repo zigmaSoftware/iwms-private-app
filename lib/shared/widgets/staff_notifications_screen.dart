@@ -142,6 +142,16 @@ class _StaffNotificationsScreenState extends State<StaffNotificationsScreen> {
         return (Icons.how_to_reg_rounded, _kGreen);
       case 'TRIP_ASSIGNED':
         return (Icons.assignment_turned_in_rounded, _kBlue);
+      case 'EXTRA_COLLECTION_REQUESTED':
+        return (Icons.add_location_alt_rounded, _kAmber);
+      case 'EXTRA_COLLECTION_ASSIGNED':
+        return (Icons.add_road_rounded, _kGreen);
+      case 'EXTRA_COLLECTION_NOT_ASSIGNED':
+        return (Icons.do_not_disturb_on_rounded, _kRed);
+      case 'EXTRA_COLLECTION_EXPIRED':
+        return (Icons.timer_off_rounded, _kAmber);
+      case 'STOP_REASSIGNED':
+        return (Icons.swap_horiz_rounded, _kBlue);
       default:
         return (Icons.notifications_rounded, _kAccent);
     }

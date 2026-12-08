@@ -34,6 +34,14 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
 
   /// Notes are collapsed until asked for — see the build method.
   bool _notesOpen = false;
+
+  /// Photo of the bin before it is emptied — the first step, required to
+  /// collect, and reused as the evidence for Not available / Collect later.
+  CollectionPhotoProof? _before;
+
+  /// Photo of the emptied bin — taken after the weight, before Submit.
+  CollectionPhotoProof? _after;
+  bool _capturing = false;
   bool _submitting = false;
   bool _statusSubmitting = false;
   String? _errorMessage;
@@ -47,35 +55,81 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
     super.dispose();
   }
 
+  /// The weight typed so far: null when blank, NaN when invalid.
+  double? _typedWeight() {
+    final raw = _weightCtrl.text.trim();
+    if (raw.isEmpty) return null;
+    final weight = double.tryParse(raw);
+    return (weight == null || weight <= 0) ? double.nan : weight;
+  }
+
+  /// One button walks the driver through the collection:
+  /// before photo → (weight) → after photo → Submit.
+  Future<void> _primaryAction() async {
+    if (_before == null) {
+      final proof = await _capturePhase(after: false);
+      if (proof != null && mounted) setState(() => _before = proof);
+      return;
+    }
+    final weight = _typedWeight();
+    if (weight != null && weight.isNaN) {
+      setState(() => _errorMessage = 'Enter a valid weight greater than 0.');
+      return;
+    }
+    if (_after == null) {
+      final proof = await _capturePhase(after: true, weightKg: weight);
+      if (proof != null && mounted) setState(() => _after = proof);
+      return;
+    }
+    await _submit();
+  }
+
+  Future<CollectionPhotoProof?> _capturePhase({
+    required bool after,
+    double? weightKg,
+  }) async {
+    setState(() {
+      _capturing = true;
+      _errorMessage = null;
+    });
+    final proof = await _captureProof(
+      suffix: after ? 'AFTER' : 'BEFORE',
+      weightKg: weightKg,
+    );
+    if (mounted) setState(() => _capturing = false);
+    return proof;
+  }
+
   Future<void> _submit() async {
     // Weight is OPTIONAL. A crew with no working scale — or a route where the
     // weighment only happens later at the plant — must still be able to mark
     // the bin collected. A blank field sends no weight_kg at all; only a
     // value that was actually typed is validated.
-    final raw = _weightCtrl.text.trim();
-    double? weight;
-    if (raw.isNotEmpty) {
-      weight = double.tryParse(raw);
-      if (weight == null || weight <= 0) {
-        setState(() => _errorMessage = 'Enter a valid weight greater than 0.');
-        return;
-      }
+    final weight = _typedWeight();
+    if (weight != null && weight.isNaN) {
+      setState(() => _errorMessage = 'Enter a valid weight greater than 0.');
+      return;
     }
+    final before = _before;
+    final after = _after;
+    if (before == null || after == null) return;
 
     setState(() {
       _submitting = true;
       _errorMessage = null;
     });
 
-    final location = await _currentLocation();
-
     try {
       final result = await _repo.scanBin(
         binQr: widget.validation.bin.scanValue,
         weightKg: weight,
-        latitude: location?.latitude,
-        longitude: location?.longitude,
+        // The after photo is the moment of collection, so its fix is the
+        // collection location.
+        latitude: after.latitude,
+        longitude: after.longitude,
         notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+        evidenceImage: before.file,
+        afterImage: after.file,
       );
       if (!mounted) return;
       Navigator.of(context).pop(result);
@@ -130,9 +184,11 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
       _errorMessage = null;
     });
 
-    CollectionPhotoProof? proof;
-    if (action == 'not_available') {
-      proof = await _captureNotAvailableProof();
+    // The before photo already shows the bin as found — reuse it as the
+    // evidence instead of asking for another picture.
+    CollectionPhotoProof? proof = _before;
+    if (action == 'not_available' && proof == null) {
+      proof = await _captureProof(suffix: 'NOT AVAILABLE');
       if (proof == null) {
         if (mounted) setState(() => _statusSubmitting = false);
         return;
@@ -166,7 +222,10 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
     }
   }
 
-  Future<CollectionPhotoProof?> _captureNotAvailableProof() async {
+  Future<CollectionPhotoProof?> _captureProof({
+    required String suffix,
+    double? weightKg,
+  }) async {
     FocusManager.instance.primaryFocus?.unfocus();
     await Future<void>.delayed(const Duration(milliseconds: 120));
     try {
@@ -182,10 +241,10 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
           widget.validation.assignment['unique_id']?.toString();
       return _proofService.stamp(
         source: File(captured.path),
-        wasteType:
-            '${widget.validation.bin.wasteType?.name ?? 'BIN'} - NOT AVAILABLE',
+        wasteType: '${widget.validation.bin.wasteType?.name ?? 'BIN'} - $suffix',
         stopLabel: widget.validation.collectionPoint.name,
         assignmentId: assignmentId,
+        weightKg: weightKg,
       );
     } on CollectionPhotoProofException catch (e) {
       if (mounted) await handleCollectionPhotoProofFailure(context, e);
@@ -266,6 +325,27 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                             done: progress.completed,
                           ),
                           const SizedBox(height: 16),
+                          _PhotoSteps(
+                            before: _before,
+                            after: _after,
+                            busy: _capturing || _submitting,
+                            onRetakeBefore: () async {
+                              final proof = await _capturePhase(after: false);
+                              if (proof != null && mounted) {
+                                setState(() => _before = proof);
+                              }
+                            },
+                            onRetakeAfter: () async {
+                              final w = _typedWeight();
+                              final proof = await _capturePhase(
+                                  after: true,
+                                  weightKg: (w == null || w.isNaN) ? null : w);
+                              if (proof != null && mounted) {
+                                setState(() => _after = proof);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 16),
                           const _SectionLabel('Waste weight (optional)'),
                           const SizedBox(height: 6),
                           _WeightField(controller: _weightCtrl),
@@ -305,10 +385,18 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                           ],
                           const SizedBox(height: 18),
                           _SubmitButton(
-                            loading: _submitting,
-                            onTap: (_submitting || _statusSubmitting)
+                            loading: _submitting || _capturing,
+                            label: _before == null
+                                ? 'Capture before photo'
+                                : _after == null
+                                    ? 'Capture after photo'
+                                    : 'Submit',
+                            icon: _after == null
+                                ? Icons.photo_camera_rounded
+                                : Icons.check_rounded,
+                            onTap: (_submitting || _statusSubmitting || _capturing)
                                 ? null
-                                : _submit,
+                                : _primaryAction,
                           ),
                           const SizedBox(height: 12),
                           Row(
@@ -900,8 +988,15 @@ class _StatusActionButton extends StatelessWidget {
 
 class _SubmitButton extends StatelessWidget {
   final bool loading;
+  final String label;
+  final IconData icon;
   final VoidCallback? onTap;
-  const _SubmitButton({required this.loading, required this.onTap});
+  const _SubmitButton({
+    required this.loading,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -934,16 +1029,187 @@ class _SubmitButton extends StatelessWidget {
                           strokeWidth: 2.4,
                         ),
                       )
-                    : const Text(
-                        'Mark Collected',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
-                        ),
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(icon, color: Colors.white, size: 22),
+                          const SizedBox(width: 10),
+                          Text(
+                            label,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ],
                       ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Before / After photo slots. Empty slots show what comes next; a taken
+/// photo shows its thumbnail with a tap-to-retake hint.
+class _PhotoSteps extends StatelessWidget {
+  const _PhotoSteps({
+    required this.before,
+    required this.after,
+    required this.busy,
+    required this.onRetakeBefore,
+    required this.onRetakeAfter,
+  });
+
+  final CollectionPhotoProof? before;
+  final CollectionPhotoProof? after;
+  final bool busy;
+  final VoidCallback onRetakeBefore;
+  final VoidCallback onRetakeAfter;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _PhotoSlot(
+            step: 1,
+            label: 'Before',
+            hint: 'Bin as found',
+            proof: before,
+            active: before == null,
+            onRetake: busy || before == null ? null : onRetakeBefore,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _PhotoSlot(
+            step: 2,
+            label: 'After',
+            hint: 'Emptied bin',
+            proof: after,
+            active: before != null && after == null,
+            onRetake: busy || after == null ? null : onRetakeAfter,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PhotoSlot extends StatelessWidget {
+  const _PhotoSlot({
+    required this.step,
+    required this.label,
+    required this.hint,
+    required this.proof,
+    required this.active,
+    required this.onRetake,
+  });
+
+  final int step;
+  final String label;
+  final String hint;
+  final CollectionPhotoProof? proof;
+  final bool active;
+  final VoidCallback? onRetake;
+
+  @override
+  Widget build(BuildContext context) {
+    final done = proof != null;
+    final borderColor = done
+        ? CaptainTheme.success
+        : active
+            ? CaptainTheme.accent
+            : CaptainTheme.hairline;
+    return Semantics(
+      label: '$label photo ${done ? 'taken, tap to retake' : 'not taken'}',
+      button: onRetake != null,
+      child: GestureDetector(
+        onTap: onRetake,
+        child: AspectRatio(
+          aspectRatio: 4 / 3,
+          child: Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: CaptainTheme.surfaceMuted,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor, width: active || done ? 2 : 1),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (done) Image.file(proof!.file, fit: BoxFit.cover),
+                if (!done)
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.photo_camera_outlined,
+                          size: 26,
+                          color: active
+                              ? CaptainTheme.accent
+                              : CaptainTheme.mutedText),
+                      const SizedBox(height: 6),
+                      Text(hint,
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: CaptainTheme.mutedText,
+                              fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                Positioned(
+                  left: 8,
+                  top: 8,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: done
+                          ? CaptainTheme.success
+                          : Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (done)
+                          const Icon(Icons.check_rounded,
+                              size: 14, color: Colors.white)
+                        else
+                          Text('$step',
+                              style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800)),
+                        const SizedBox(width: 4),
+                        Text(label,
+                            style: const TextStyle(
+                                fontSize: 13,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                ),
+                if (done)
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.refresh_rounded,
+                          size: 16, color: Colors.white),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

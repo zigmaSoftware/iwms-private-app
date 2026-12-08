@@ -252,6 +252,7 @@ class OperatorTripRepository {
     String? notes,
     String? statusReason,
     File? evidenceImage,
+    File? afterImage,
   }) async {
     final dio = await authorizedDio();
     try {
@@ -266,8 +267,13 @@ class OperatorTripRepository {
           if (notes != null && notes.isNotEmpty) 'notes': notes,
           if (statusReason != null && statusReason.isNotEmpty)
             'status_reason': statusReason,
+          // evidence_image is the "before" photo of the bin (and the
+          // evidence for Not available / Collect later); after_image is the
+          // emptied bin, kept only on a collect.
           if (evidenceImage != null)
             'evidence_image': await MultipartFile.fromFile(evidenceImage.path),
+          if (afterImage != null)
+            'after_image': await MultipartFile.fromFile(afterImage.path),
         }),
       );
       return BinScanSubmitResult.fromJson(
