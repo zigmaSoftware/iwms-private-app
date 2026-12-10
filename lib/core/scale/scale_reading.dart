@@ -8,7 +8,8 @@
 ///    manufacturer data, company id 0x0100. With the company id stripped
 ///    (Android's getManufacturerSpecificData):
 ///      p[10]..p[11]  weight, big-endian, / 100
-///      p[14]         1 = kg, otherwise lb
+///      p[3]..p[8]    the scale's MAC address
+///      p[14]         low nibble 1 = kg, otherwise lb (seen: 0xA1)
 ///    See [ScaleReading.fromBroadcast].
 ///
 /// 2. GATT, per "bluetooth communication protocol.docx" (BLE 5.3, service
@@ -158,7 +159,9 @@ class ScaleReading {
     final raw = ((p[10] & 0xFF) << 8) | (p[11] & 0xFF);
     return ScaleReading(
       value: raw / 100,
-      unit: (p[14] & 0xFF) == 1 ? ScaleUnit.kg : ScaleUnit.lb,
+      // The vendor app tests p[14] == 1, but our unit sends 0xA1 (upper
+      // nibble varies), so only the low nibble is the unit: 1 = kg.
+      unit: (p[14] & 0x0F) == 1 ? ScaleUnit.kg : ScaleUnit.lb,
       decimals: 2,
       negative: false,
       overload: false,

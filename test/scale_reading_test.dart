@@ -41,6 +41,17 @@ void main() {
     expect(r.batteryBars, isNull);
   });
 
+  test('real IF_B7 capture (nRF Connect): 0.40 kg, unit byte 0xA1', () {
+    final bytes = <int>[];
+    const hex = '00010203112AC01911240F01002801F4A1B170';
+    for (var i = 0; i < hex.length; i += 2) {
+      bytes.add(int.parse(hex.substring(i, i + 2), radix: 16));
+    }
+    final r = ScaleReading.fromBroadcast(bytes)!;
+    expect(r.unit, ScaleUnit.kg);
+    expect(r.kg, closeTo(0.40, 1e-9));
+  });
+
   test('IF_B7 broadcast in lb converts to kg', () {
     final r = ScaleReading.fromBroadcast(_advert(raw: 1000, kg: false))!;
     expect(r.unit, ScaleUnit.lb);

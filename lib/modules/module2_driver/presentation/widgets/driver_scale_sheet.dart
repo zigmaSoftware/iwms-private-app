@@ -190,12 +190,29 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
         color: CaptainTheme.surfaceMuted,
         borderRadius: CaptainTheme.controlRadius,
       ),
-      child: Text(
-        settled
-            ? 'Weight is steady. Tap "Use" to fill it in.'
-            : 'Hold the load still until the weight is steady. '
-                'To zero, use the button on the scale.',
-        style: CaptainText.caption,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            settled
+                ? 'Weight is steady. Tap "Use" to fill it in.'
+                : 'Hold the load still until the weight is steady. '
+                    'To zero, use the button on the scale.',
+            style: CaptainText.caption,
+          ),
+          if (r != null) ...[
+            const SizedBox(height: 6),
+            // Raw advert, for checking the decoder against the display.
+            Text(
+              r.raw
+                  .map((b) => (b & 0xFF).toRadixString(16).padLeft(2, '0'))
+                  .join(' ')
+                  .toUpperCase(),
+              style: CaptainText.caption.copyWith(
+                  fontFamily: 'monospace', fontSize: 10),
+            ),
+          ],
+        ],
       ),
     );
   }
