@@ -1,5 +1,18 @@
-/// Decoder for the WeiHeng BLE scale protocol ("bluetooth communication
-/// protocol.docx", BLE 5.3, service 0xFFE0).
+/// Decoders for the WeiHeng BLE scales.
+///
+/// Two transports exist:
+///
+/// 1. Broadcast (what the scale we have actually does, reverse-engineered
+///    from the vendor app "Dyna", com.flying_kiwi.dyna): the scale never
+///    accepts a connection. It advertises as "IF_B7" and puts the weight in
+///    manufacturer data, company id 0x0100. With the company id stripped
+///    (Android's getManufacturerSpecificData):
+///      p[10]..p[11]  weight, big-endian, / 100
+///      p[14]         1 = kg, otherwise lb
+///    See [ScaleReading.fromBroadcast].
+///
+/// 2. GATT, per "bluetooth communication protocol.docx" (BLE 5.3, service
+///    0xFFE0) for models that do accept connections:
 ///
 /// Uplink (notify on 0xFFE1) is a 5-byte packet:
 ///   b1..b3  weight; (b1·65536 + b2·256 + b3) / 10^n
@@ -79,7 +92,8 @@ class ScaleReading {
   final bool backlight;
 
   /// 0..4 bars; 0 means under 25 % (the scale flashes its battery icon).
-  final int batteryBars;
+  /// Null when the scale does not report it (broadcast scales).
+  final int? batteryBars;
   final List<int> raw;
 
   /// Signed weight in kilograms, or null when the unit is not a mass the
@@ -113,7 +127,49 @@ class ScaleReading {
     return '$sign${value.toStringAsFixed(decimals)}';
   }
 
-  /// Decodes one uplink packet; null when it is not a 5-byte packet.
+  ScaleReading withLocked(bool value) => ScaleReading(
+        value: this.value,
+        minorValue: minorValue,
+        unit: unit,
+        decimals: decimals,
+        negative: negative,
+        overload: overload,
+        locked: value,
+        backlight: backlight,
+        batteryBars: batteryBars,
+        raw: raw,
+      );
+
+  /// Company identifier the IF_B7 broadcast scale uses.
+  static const int broadcastCompanyId = 0x0100;
+
+  /// Decodes an IF_B7 advertisement. [manufacturerData] is as
+  /// flutter_reactive_ble gives it: the 2-byte company id (little-endian)
+  /// followed by the payload. Null when it is not this scale's format.
+  ///
+  /// The broadcast carries no "stable" flag; the service derives [locked]
+  /// from consecutive equal readings.
+  static ScaleReading? fromBroadcast(List<int> manufacturerData) {
+    if (manufacturerData.length < 2 + 15) return null;
+    final company =
+        (manufacturerData[0] & 0xFF) | ((manufacturerData[1] & 0xFF) << 8);
+    if (company != broadcastCompanyId) return null;
+    final p = manufacturerData.sublist(2);
+    final raw = ((p[10] & 0xFF) << 8) | (p[11] & 0xFF);
+    return ScaleReading(
+      value: raw / 100,
+      unit: (p[14] & 0xFF) == 1 ? ScaleUnit.kg : ScaleUnit.lb,
+      decimals: 2,
+      negative: false,
+      overload: false,
+      locked: false,
+      backlight: false,
+      batteryBars: null,
+      raw: List.unmodifiable(manufacturerData),
+    );
+  }
+
+  /// Decodes one GATT uplink packet; null when it is not a 5-byte packet.
   static ScaleReading? decode(List<int> bytes) {
     if (bytes.length < 5) return null;
     final b1 = bytes[0] & 0xFF;

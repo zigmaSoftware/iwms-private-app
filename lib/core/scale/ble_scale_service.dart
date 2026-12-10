@@ -23,19 +23,29 @@ enum BleScaleStatus {
   /// Scan finished without seeing a scale.
   notFound,
   connecting,
+
+  /// Weight is arriving (broadcast received, or GATT link up).
   connected,
 
-  /// The link dropped; a reconnect is scheduled.
+  /// The scale went quiet / the link dropped; waiting for it to return.
   reconnecting,
   error,
 }
 
-/// One shared connection to the WeiHeng BLE scale (BLE 5.3, GATT).
+/// How the scale delivers its weight.
+enum BleScaleMode {
+  /// Advertisement only (the "IF_B7" scale): never connected, the weight is
+  /// read from every broadcast packet. No zero/hold commands possible.
+  broadcast,
+
+  /// Connected GATT link, service 0xFFE0 (protocol document).
+  gatt,
+}
+
+/// The phone's link to the WeiHeng BLE scale.
 ///
-/// This is Bluetooth Low Energy: the app scans and connects by itself, no
-/// pairing in Android settings is needed (and the scale never shows as
-/// "connected" there). Only one phone/app can hold the connection at a
-/// time, so the vendor app must be closed first.
+/// Bluetooth Low Energy: the app scans by itself; nothing is paired in
+/// Android settings and the scale never shows as "connected" there.
 class BleScaleService {
   BleScaleService._();
   static final BleScaleService instance = BleScaleService._();
@@ -44,8 +54,11 @@ class BleScaleService {
   static final Uuid notifyUuid = Uuid.parse('ffe1');
   static final Uuid writeUuid = Uuid.parse('ffe2');
 
-  /// Advertised name per the protocol document ("WeiHeng").
-  static const String nameHint = 'weiheng';
+  /// Advertised name of the broadcast scale (from the vendor app's filter).
+  static const String broadcastName = 'IF_B7';
+
+  /// Name hint of GATT models (protocol document).
+  static const String gattNameHint = 'weiheng';
   static const _prefsKey = 'ble_scale_device_id';
 
   final FlutterReactiveBle _ble = FlutterReactiveBle();
@@ -54,9 +67,8 @@ class BleScaleService {
       ValueNotifier(BleScaleStatus.idle);
   final ValueNotifier<ScaleReading?> reading = ValueNotifier(null);
   final ValueNotifier<String?> deviceName = ValueNotifier(null);
+  BleScaleMode? mode;
 
-  /// When the last packet arrived; readings older than a few seconds are
-  /// stale (scale switched off or out of range).
   DateTime? lastPacketAt;
   String? lastError;
 
@@ -66,23 +78,29 @@ class BleScaleService {
   StreamSubscription<List<int>>? _notifySub;
   Timer? _scanTimeout;
   Timer? _reconnectTimer;
+  Timer? _watchdog;
   int _reconnectAttempt = 0;
-
-  /// True while the user wants a connection; drives auto-reconnect.
   bool _wanted = false;
 
+  /// Broadcast stability window: (time, kg) of recent packets.
+  final List<(DateTime, double)> _recent = [];
+
   bool get isConnected => status.value == BleScaleStatus.connected;
+
+  /// Zero / hold need a GATT link; broadcast scales are read-only.
+  bool get canCommand => isConnected && mode == BleScaleMode.gatt;
 
   bool get isFresh =>
       lastPacketAt != null &&
       DateTime.now().difference(lastPacketAt!) < const Duration(seconds: 3);
 
-  /// Start (or keep) a connection: permissions, scan, connect, subscribe.
+  /// Start (or keep) reading the scale.
   Future<void> start() async {
     _wanted = true;
     if (status.value == BleScaleStatus.connected ||
         status.value == BleScaleStatus.connecting ||
-        status.value == BleScaleStatus.scanning) {
+        status.value == BleScaleStatus.scanning ||
+        status.value == BleScaleStatus.reconnecting) {
       return;
     }
     if (!await _ensurePermissions()) {
@@ -96,7 +114,7 @@ class BleScaleService {
         ble == BleStatus.locationServicesDisabled) {
       status.value = BleScaleStatus.bluetoothOff;
       lastError = ble == BleStatus.locationServicesDisabled
-          ? 'Turn on Location (needed for Bluetooth scanning on this phone).'
+          ? 'Turn on Location (this phone needs it to scan for Bluetooth).'
           : 'Turn on Bluetooth.';
       return;
     }
@@ -108,16 +126,24 @@ class BleScaleService {
     _scan();
   }
 
-  /// Stop and forget the connection until [start] is called again.
+  /// Called when the scale screen closes. A broadcast scale has no link to
+  /// keep, so scanning stops (battery); a GATT link stays up for the next
+  /// bin.
+  Future<void> release() async {
+    if (mode == BleScaleMode.gatt && isConnected) return;
+    await stop();
+  }
+
   Future<void> stop() async {
     _wanted = false;
     _reconnectTimer?.cancel();
+    _watchdog?.cancel();
     await _teardown();
+    _recent.clear();
     status.value = BleScaleStatus.idle;
   }
 
-  /// Forget the remembered scale so the next [start] picks any WeiHeng
-  /// scale nearby (e.g. after swapping the device).
+  /// Forget the remembered scale so the next [start] takes any scale nearby.
   Future<void> forgetDevice() async {
     _deviceId = null;
     deviceName.value = null;
@@ -127,15 +153,14 @@ class BleScaleService {
   Future<void> tare() => _send(ScaleCommand.tare);
   Future<void> toggleLock() => _send(ScaleCommand.toggleLock);
 
-  /// Per the protocol, saving needs a locked (stable) weight: if the scale
-  /// is not locked yet, send lock and wait briefly for the locked packet.
-  /// Returns the reading to save, or null if none arrived.
+  /// A stable weight to save. GATT: ask the scale to lock. Broadcast: wait
+  /// until consecutive packets agree. Null if none settles in [wait].
   Future<ScaleReading?> lockedReading(
-      {Duration wait = const Duration(seconds: 2)}) async {
+      {Duration wait = const Duration(seconds: 4)}) async {
     final now = reading.value;
     if (now == null) return null;
     if (now.locked) return now;
-    await _send(ScaleCommand.toggleLock);
+    if (mode == BleScaleMode.gatt) await _send(ScaleCommand.toggleLock);
     final done = Completer<ScaleReading?>();
     void listener() {
       final r = reading.value;
@@ -144,7 +169,7 @@ class BleScaleService {
 
     reading.addListener(listener);
     final timer = Timer(wait, () {
-      if (!done.isCompleted) done.complete(reading.value);
+      if (!done.isCompleted) done.complete(null);
     });
     final result = await done.future;
     timer.cancel();
@@ -152,7 +177,7 @@ class BleScaleService {
     return result;
   }
 
-  // ── Internals ─────────────────────────────────────────────────────────
+  // ── Scanning ──────────────────────────────────────────────────────────
 
   Future<bool> _ensurePermissions() async {
     if (!Platform.isAndroid) return true; // iOS asks on first use.
@@ -164,65 +189,111 @@ class BleScaleService {
     return scan.isGranted && connect.isGranted;
   }
 
-  bool _looksLikeScale(DiscoveredDevice d) {
-    if (_deviceId != null && d.id == _deviceId) return true;
-    if (d.name.toLowerCase().contains(nameHint)) return true;
-    return d.serviceUuids.contains(serviceUuid);
-  }
+  bool _isGattCandidate(DiscoveredDevice d) =>
+      d.name.toLowerCase().contains(gattNameHint) ||
+      d.serviceUuids.contains(serviceUuid);
 
   void _scan() {
     status.value = BleScaleStatus.scanning;
     _scanSub?.cancel();
     _scanTimeout?.cancel();
-    DiscoveredDevice? firstMatch;
 
-    void pick(DiscoveredDevice d) {
-      _scanTimeout?.cancel();
-      _scanSub?.cancel();
-      _scanSub = null;
-      _connect(d.id, d.name);
-    }
-
-    // No service filter: many scales do not put 0xFFE0 in the advert, so
-    // match by name / remembered id / service instead.
+    // No scan filter: the broadcast scale is matched by its manufacturer
+    // data (and name), GATT models by name / service.
     _scanSub = _ble
         .scanForDevices(
             withServices: const [],
             scanMode: ScanMode.lowLatency,
             requireLocationServicesEnabled: false)
-        .listen((d) {
-      if (!_looksLikeScale(d)) return;
-      // The remembered scale wins immediately; otherwise take the first
-      // match after a short wait so a remembered one can still show up.
-      if (_deviceId != null && d.id == _deviceId) {
-        pick(d);
-        return;
-      }
-      firstMatch ??= d;
-    }, onError: (Object e) {
+        .listen(_onDiscovered, onError: (Object e) {
       _fail('Scan failed: $e');
     });
 
-    var waited = 0;
-    _scanTimeout = Timer.periodic(const Duration(seconds: 1), (t) {
-      waited++;
-      if (firstMatch != null && (_deviceId == null || waited >= 3)) {
-        pick(firstMatch!);
-      } else if (waited >= 12) {
-        t.cancel();
-        _scanSub?.cancel();
-        _scanSub = null;
-        lastError = 'No scale found. Switch the scale on, keep it close, '
-            'and close the scale\'s own app.';
-        // Not seen at all: stop here (no endless background scanning);
-        // the user taps "Search again". Reconnects only follow a link
-        // that was up.
-        status.value = BleScaleStatus.notFound;
+    _scanTimeout = Timer(const Duration(seconds: 15), () {
+      if (status.value != BleScaleStatus.scanning) return;
+      _scanSub?.cancel();
+      _scanSub = null;
+      lastError = 'No scale found. Switch the scale on, keep it within '
+          '2 m, and close the scale\'s own app.';
+      status.value = BleScaleStatus.notFound;
+    });
+  }
+
+  void _onDiscovered(DiscoveredDevice d) {
+    final broadcast = ScaleReading.fromBroadcast(d.manufacturerData);
+    if (broadcast != null) {
+      // Several scales nearby: stay on the one we already use.
+      if (mode == BleScaleMode.broadcast &&
+          _deviceId != null &&
+          d.id != _deviceId) {
+        return;
+      }
+      _onBroadcast(d, broadcast);
+      return;
+    }
+    if (mode == null &&
+        _isGattCandidate(d) &&
+        d.name != broadcastName &&
+        status.value == BleScaleStatus.scanning) {
+      _scanTimeout?.cancel();
+      _scanSub?.cancel();
+      _scanSub = null;
+      _connect(d.id, d.name);
+    }
+  }
+
+  void _onBroadcast(DiscoveredDevice d, ScaleReading r) {
+    _scanTimeout?.cancel();
+    final now = DateTime.now();
+    if (mode != BleScaleMode.broadcast || _deviceId != d.id) {
+      mode = BleScaleMode.broadcast;
+      _deviceId = d.id;
+      deviceName.value = d.name.trim().isEmpty ? broadcastName : d.name.trim();
+      SharedPreferences.getInstance()
+          .then((p) => p.setString(_prefsKey, d.id));
+    }
+    lastPacketAt = now;
+    reading.value = r.withLocked(_settled(now, r));
+    if (status.value != BleScaleStatus.connected) {
+      status.value = BleScaleStatus.connected;
+    }
+    _armWatchdog();
+  }
+
+  /// "Stable" for broadcast scales: at least 1 s of packets within 20 g.
+  bool _settled(DateTime now, ScaleReading r) {
+    final kg = r.kg ?? r.value;
+    _recent.add((now, kg));
+    _recent.removeWhere(
+        (e) => now.difference(e.$1) > const Duration(milliseconds: 1500));
+    if (_recent.length < 3) return false;
+    if (now.difference(_recent.first.$1) < const Duration(seconds: 1)) {
+      return false;
+    }
+    var lo = kg, hi = kg;
+    for (final (_, v) in _recent) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    return hi - lo <= 0.02;
+  }
+
+  /// A broadcast scale that goes quiet (switched off, out of range) shows
+  /// as "reconnecting"; the still-running scan picks it up again.
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 5), () {
+      if (mode == BleScaleMode.broadcast && _wanted) {
+        _recent.clear();
+        status.value = BleScaleStatus.reconnecting;
       }
     });
   }
 
+  // ── GATT (protocol document models) ───────────────────────────────────
+
   void _connect(String id, String name) {
+    mode = BleScaleMode.gatt;
     status.value = BleScaleStatus.connecting;
     deviceName.value = name.trim().isEmpty ? id : name.trim();
     _connSub?.cancel();
@@ -275,13 +346,12 @@ class BleScaleService {
 
   Future<void> _send(int command) async {
     final id = _deviceId;
-    if (id == null || !isConnected) return;
+    if (id == null || !canCommand) return;
     final c = QualifiedCharacteristic(
         serviceId: serviceUuid, characteristicId: writeUuid, deviceId: id);
     try {
       await _ble.writeCharacteristicWithResponse(c, value: [command]);
     } catch (_) {
-      // Some firmwares expose 0xFFE2 as write-without-response only.
       try {
         await _ble.writeCharacteristicWithoutResponse(c, value: [command]);
       } catch (e) {
@@ -296,13 +366,11 @@ class BleScaleService {
     _scheduleReconnect();
   }
 
-  /// The protocol requires automatic reconnection after a disconnect:
-  /// retry with back-off (2, 4, 8 … 30 s) while the user still wants it.
+  /// GATT: reconnect after a drop with back-off (2, 4, 8 … 30 s).
   void _scheduleReconnect() {
     _reconnectTimer?.cancel();
     if (!_wanted) return;
-    if (status.value != BleScaleStatus.notFound &&
-        status.value != BleScaleStatus.error) {
+    if (status.value != BleScaleStatus.error) {
       status.value = BleScaleStatus.reconnecting;
     }
     final secs = (2 << _reconnectAttempt.clamp(0, 4)).clamp(2, 30);
@@ -315,11 +383,13 @@ class BleScaleService {
 
   Future<void> _teardown() async {
     _scanTimeout?.cancel();
+    _watchdog?.cancel();
     await _scanSub?.cancel();
     await _notifySub?.cancel();
     await _connSub?.cancel(); // cancelling the connect stream disconnects
     _scanSub = null;
     _notifySub = null;
     _connSub = null;
+    mode = null;
   }
 }

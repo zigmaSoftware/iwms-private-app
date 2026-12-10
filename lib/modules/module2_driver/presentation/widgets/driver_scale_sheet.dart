@@ -48,6 +48,7 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
   @override
   void dispose() {
     _staleTick?.cancel();
+    _scale.release();
     super.dispose();
   }
 
@@ -111,7 +112,7 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
             Icon(Icons.monitor_weight_outlined, color: CaptainTheme.accent),
             const SizedBox(width: 10),
             Expanded(child: Text('Bluetooth scale', style: CaptainText.heading)),
-            if (r != null) _Battery(bars: r.batteryBars),
+            if (r?.batteryBars != null) _Battery(bars: r!.batteryBars!),
           ],
         ),
         const SizedBox(height: 4),
@@ -119,7 +120,7 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
         const SizedBox(height: 16),
         _WeightPanel(reading: r, connected: connected),
         const SizedBox(height: 16),
-        if (connected)
+        if (connected && _scale.canCommand)
           Row(
             children: [
               Expanded(
@@ -143,6 +144,8 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
               ),
             ],
           )
+        else if (connected)
+          _broadcastHint(r)
         else
           _helpFor(status),
         const SizedBox(height: 12),
@@ -164,7 +167,7 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
                 borderRadius: CaptainTheme.controlRadius),
           ),
         ),
-        if (connected)
+        if (connected && _scale.mode == BleScaleMode.gatt)
           TextButton(
             onPressed: () async {
               await _scale.stop();
@@ -174,6 +177,26 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
                 style: TextStyle(color: CaptainTheme.mutedText)),
           ),
       ],
+    );
+  }
+
+  /// Broadcast scales take no commands: guide the driver with the scale's
+  /// own buttons instead.
+  Widget _broadcastHint(ScaleReading? r) {
+    final settled = r?.locked == true;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: CaptainTheme.surfaceMuted,
+        borderRadius: CaptainTheme.controlRadius,
+      ),
+      child: Text(
+        settled
+            ? 'Weight is steady. Tap "Use" to fill it in.'
+            : 'Hold the load still until the weight is steady. '
+                'To zero, use the button on the scale.',
+        style: CaptainText.caption,
+      ),
     );
   }
 
@@ -292,7 +315,7 @@ class _WeightPanel extends StatelessWidget {
     final r = reading;
     final chips = <Widget>[
       if (r != null && r.locked)
-        _Chip('Stable · held', Icons.lock_rounded, CaptainTheme.success),
+        _Chip('Steady', Icons.check_circle_rounded, CaptainTheme.success),
       if (r != null && !r.locked)
         _Chip('Settling', Icons.waves_rounded, CaptainTheme.warning),
       if (r != null && r.overload)

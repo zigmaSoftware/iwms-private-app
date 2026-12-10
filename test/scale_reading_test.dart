@@ -33,6 +33,27 @@ void main() {
     expect(r.batteryBars, 3);
   });
 
+  test('IF_B7 broadcast: bytes 10-11 / 100, byte 14 = kg', () {
+    final r = ScaleReading.fromBroadcast(_advert(raw: 2550))!;
+    expect(r.unit, ScaleUnit.kg);
+    expect(r.kg, closeTo(25.50, 1e-9));
+    expect(r.display, '25.50');
+    expect(r.batteryBars, isNull);
+  });
+
+  test('IF_B7 broadcast in lb converts to kg', () {
+    final r = ScaleReading.fromBroadcast(_advert(raw: 1000, kg: false))!;
+    expect(r.unit, ScaleUnit.lb);
+    expect(r.kg, closeTo(4.5359237, 1e-6));
+  });
+
+  test('other manufacturers and short adverts are ignored', () {
+    final other = _advert(raw: 100)..[1] = 0x02;
+    expect(ScaleReading.fromBroadcast(other), isNull);
+    expect(ScaleReading.fromBroadcast([0x00, 0x01, 0x05]), isNull);
+    expect(ScaleReading.fromBroadcast(const []), isNull);
+  });
+
   test('short packets are ignored', () {
     expect(ScaleReading.decode([0x00, 0x01]), isNull);
   });
@@ -43,3 +64,14 @@ void main() {
     expect(r.kg, isNull);
   });
 }
+
+/// IF_B7 advertisement as flutter_reactive_ble delivers it: company id 0x0100
+/// little-endian, then the payload the vendor app indexes from 0.
+List<int> _advert({required int raw, bool kg = true}) {
+  final p = List<int>.filled(17, 0);
+  p[10] = (raw >> 8) & 0xFF;
+  p[11] = raw & 0xFF;
+  p[14] = kg ? 1 : 0;
+  return [0x00, 0x01, ...p];
+}
+
