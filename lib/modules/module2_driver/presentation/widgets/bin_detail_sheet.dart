@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/driver_scale_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:geolocator/geolocator.dart';
@@ -348,7 +349,15 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                           const SizedBox(height: 16),
                           const _SectionLabel('Waste weight (optional)'),
                           const SizedBox(height: 6),
-                          _WeightField(controller: _weightCtrl),
+                          _WeightField(
+                            controller: _weightCtrl,
+                            onScale: () async {
+                              final kg = await DriverScaleSheet.show(context);
+                              if (kg == null || !mounted) return;
+                              setState(() => _weightCtrl.text =
+                                  kg.toStringAsFixed(2));
+                            },
+                          ),
                           const SizedBox(height: 12),
                           // Notes start collapsed: most collections need none,
                           // and an always-open multiline box pushed the primary
@@ -657,7 +666,10 @@ class _SectionLabel extends StatelessWidget {
 
 class _WeightField extends StatelessWidget {
   final TextEditingController controller;
-  const _WeightField({required this.controller});
+
+  /// Opens the Bluetooth scale and fills the field with its weight.
+  final VoidCallback? onScale;
+  const _WeightField({required this.controller, this.onScale});
 
   @override
   Widget build(BuildContext context) {
@@ -696,11 +708,10 @@ class _WeightField extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(color: CaptainTheme.accent, width: 2),
         ),
-        suffixIcon: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 0),
-          child: Center(
-            widthFactor: 1,
-            child: Text(
+        suffixIcon: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
               'kg',
               style: TextStyle(
                 color: CaptainTheme.mutedText,
@@ -708,7 +719,16 @@ class _WeightField extends StatelessWidget {
                 fontSize: 14,
               ),
             ),
-          ),
+            if (onScale != null)
+              IconButton(
+                tooltip: 'Read from Bluetooth scale',
+                onPressed: onScale,
+                icon: Icon(Icons.monitor_weight_outlined,
+                    color: CaptainTheme.accent),
+              )
+            else
+              const SizedBox(width: 14),
+          ],
         ),
       ),
     );
