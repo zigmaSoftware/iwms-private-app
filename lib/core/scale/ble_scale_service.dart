@@ -82,6 +82,9 @@ class BleScaleService {
   int _reconnectAttempt = 0;
   bool _wanted = false;
 
+  /// Devices seen in the current scan (diagnostics).
+  final Map<String, String> _seen = {};
+
   /// Broadcast stability window: (time, kg) of recent packets.
   final List<(DateTime, double)> _recent = [];
 
@@ -195,6 +198,8 @@ class BleScaleService {
 
   void _scan() {
     status.value = BleScaleStatus.scanning;
+    _seen.clear();
+    debugPrint('[scale] scan start');
     _scanSub?.cancel();
     _scanTimeout?.cancel();
 
@@ -206,6 +211,7 @@ class BleScaleService {
             scanMode: ScanMode.lowLatency,
             requireLocationServicesEnabled: false)
         .listen(_onDiscovered, onError: (Object e) {
+      debugPrint('[scale] scan error: $e');
       _fail('Scan failed: $e');
     });
 
@@ -213,13 +219,30 @@ class BleScaleService {
       if (status.value != BleScaleStatus.scanning) return;
       _scanSub?.cancel();
       _scanSub = null;
-      lastError = 'No scale found. Switch the scale on, keep it within '
-          '2 m, and close the scale\'s own app.';
+      final ifb7 = _seen.entries
+          .where((e) => e.value.startsWith('$broadcastName '))
+          .map((e) => e.value)
+          .toList();
+      debugPrint('[scale] not found; saw ${_seen.length} devices: $_seen');
+      lastError = _seen.isEmpty
+          ? 'The phone reported no Bluetooth devices at all. Turn Bluetooth '
+              'off and on, then try again.'
+          : ifb7.isNotEmpty
+              ? 'Saw the scale but could not read it: ${ifb7.first}'
+              : 'No scale found (saw ${_seen.length} other devices). Switch '
+                  'the scale on and keep it within 2 m.';
       status.value = BleScaleStatus.notFound;
     });
   }
 
   void _onDiscovered(DiscoveredDevice d) {
+    if (!_seen.containsKey(d.id)) {
+      final hex = d.manufacturerData
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      _seen[d.id] = '${d.name} mfg=$hex';
+      debugPrint('[scale] seen ${d.id} "${d.name}" rssi=${d.rssi} mfg=$hex');
+    }
     final broadcast = ScaleReading.fromBroadcast(d.manufacturerData);
     if (broadcast != null) {
       // Several scales nearby: stay on the one we already use.

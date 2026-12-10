@@ -9,6 +9,8 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 import 'package:iwms_private_app/core/network/trip_stale_signal.dart';
+import 'package:iwms_private_app/core/scale/ble_scale_service.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:iwms_private_app/core/api_config.dart';
 import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
@@ -161,7 +163,14 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
   //
   // Classic SPP is Android-only (the HC-05 / AEBT scale modules are not
   // Apple-MFi), so on iOS the scale UI is hidden and entry is manual.
-  bool get _scaleSupported => BluetoothService.isSupported;
+  //
+  // The WeiHeng "IF_B7" scale is BLE (broadcast only), so the primary source
+  // is BleScaleService. A Classic SPP scale that DriverHomePage already
+  // connected is still listened to, but this sheet no longer tries to
+  // connect one (it can never find a BLE scale and only produced a bare
+  // "not connected").
+  bool get _scaleSupported => Platform.isAndroid || Platform.isIOS;
+  final BleScaleService _ble = BleScaleService.instance;
   // Must be cancelled in dispose: without it every open of this sheet (i.e.
   // every customer card tap) added another permanent listener that captured
   // this State — retaining the whole sheet, its controllers and any captured
@@ -169,8 +178,16 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
   // low-RAM phone, which is why it only survived on high-RAM devices.
   StreamSubscription<String>? _weightSub;
   StreamSubscription<bool>? _connectionSub;
-  bool _connected = false;
-  bool _connecting = false;
+  bool _classicConnected = false;
+
+  bool get _bleConnected => _ble.status.value == BleScaleStatus.connected;
+  bool get _connected => _bleConnected || _classicConnected;
+  bool get _connecting {
+    final s = _ble.status.value;
+    return s == BleScaleStatus.scanning ||
+        s == BleScaleStatus.connecting ||
+        s == BleScaleStatus.reconnecting;
+  }
   String? _deviceName;
   String _liveWeight = '--';
 
@@ -202,6 +219,9 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
     _weightSub = null;
     _connectionSub?.cancel();
     _connectionSub = null;
+    _ble.status.removeListener(_onBleStatus);
+    _ble.reading.removeListener(_onBleReading);
+    _ble.release();
     for (final e in _entries) {
       e.dispose();
     }
@@ -272,38 +292,54 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
   void _initScale() {
     if (!_scaleSupported) return;
 
-    // Weight readings: only ever consumed while a collect sheet is open —
-    // this is the "only receive weight in collect sheet" half of the ask. The
-    // connection itself lives independently of this subscription.
-    _weightSub = _bluetooth.weightStream.listen(_onScaleReading);
+    // BLE scale: status drives the scale bar, readings feed the same
+    // _onScaleReading path the Classic scale uses (as a kg string).
+    _ble.status.addListener(_onBleStatus);
+    _ble.reading.addListener(_onBleReading);
+    _deviceName = _ble.deviceName.value;
+    _ble.start();
 
-    // Connection status: seed from whatever the service already knows (very
-    // likely already connected, since DriverHomePage starts it on login), then
-    // stay in sync with it reactively for as long as this sheet is open.
-    _connected = _bluetooth.connected;
-    _deviceName = _connected ? 'Weighing scale' : null;
-    _connectionSub = _bluetooth.connectionStream.listen((isConnected) {
-      if (!mounted) return;
-      setState(() {
-        _connected = isConnected;
-        _deviceName = isConnected ? 'Weighing scale' : null;
+    // Classic SPP scale, only if one is already connected app-wide.
+    if (BluetoothService.isSupported) {
+      _weightSub = _bluetooth.weightStream.listen((raw) {
+        if (_bleConnected) return; // BLE wins if both are present.
+        _onScaleReading(raw);
       });
-    });
+      _classicConnected = _bluetooth.connected;
+      _connectionSub = _bluetooth.connectionStream.listen((isConnected) {
+        if (!mounted) return;
+        setState(() => _classicConnected = isConnected);
+      });
+    }
+  }
 
-    // In case the app-level connect hasn't happened yet or was declined
-    // earlier, opening a collect sheet is itself a deliberate, foreground
-    // moment — safe to prompt for permission/adapter-enable here too.
-    if (!_connected) _connectScale();
+  void _onBleStatus() {
+    if (!mounted) return;
+    setState(() => _deviceName = _ble.deviceName.value);
+  }
+
+  void _onBleReading() {
+    final r = _ble.reading.value;
+    if (r == null || !_ble.isFresh) return;
+    final kg = r.kg;
+    if (kg == null || r.negative || r.overload) {
+      if (mounted) setState(() => _liveWeight = '--');
+      return;
+    }
+    _onScaleReading(kg.toStringAsFixed(2));
   }
 
   Future<void> _connectScale() async {
-    if (_connecting) return;
-    setState(() => _connecting = true);
-    try {
-      await _bluetooth.ensureConnected(allowPrompt: true);
-    } finally {
-      if (mounted) setState(() => _connecting = false);
+    if (_ble.status.value == BleScaleStatus.noPermission) {
+      // Denied for good: only Settings can fix it.
+      await _ble.start();
+      if (_ble.status.value == BleScaleStatus.noPermission) {
+        await openAppSettings();
+      }
+      return;
     }
+    await _ble.stop();
+    await _ble.start();
   }
 
   /// A reading auto-fills the card the driver is currently on, and only while
@@ -828,9 +864,51 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
     );
   }
 
+  /// Title, detail and whether to offer Retry, from the BLE status.
+  (String, String, bool) _scaleBarText() {
+    if (_bleConnected) {
+      final stale = !_ble.isFresh;
+      return (
+        _deviceName ?? 'Weighing scale',
+        stale ? 'Waiting for the scale…' : 'Live: $_liveWeight kg',
+        false,
+      );
+    }
+    if (_classicConnected) {
+      return ('Weighing scale', 'Live: $_liveWeight kg', false);
+    }
+    final err = _ble.lastError;
+    return switch (_ble.status.value) {
+      BleScaleStatus.idle || BleScaleStatus.scanning =>
+        ('Searching for scale…', 'Switch the scale on and keep it close', false),
+      BleScaleStatus.connecting =>
+        ('Connecting to ${_deviceName ?? 'scale'}…', 'Please wait', false),
+      BleScaleStatus.reconnecting =>
+        ('Scale signal lost', 'Searching again… keep the scale on and close', false),
+      BleScaleStatus.noPermission => (
+          'Bluetooth permission needed',
+          'Allow "Nearby devices" for this app. You can still type weights.',
+          true
+        ),
+      BleScaleStatus.bluetoothOff =>
+        ('Bluetooth is off', err ?? 'Turn on Bluetooth.', true),
+      BleScaleStatus.notFound =>
+        ('Scale not found', err ?? 'Switch the scale on and keep it close.', true),
+      BleScaleStatus.error =>
+        ('Scale error', err ?? 'Something went wrong. Try again.', true),
+      BleScaleStatus.connected => ('Weighing scale', '', false),
+    };
+  }
+
   Widget _scaleBar() {
     final connected = _connected;
-    final color = connected ? CaptainTheme.success : CaptainTheme.mutedText;
+    final (title, detail, canRetry) = _scaleBarText();
+    final failed = canRetry;
+    final color = connected
+        ? CaptainTheme.success
+        : failed
+            ? CaptainTheme.danger
+            : CaptainTheme.mutedText;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -843,7 +921,9 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
           Icon(
             connected
                 ? Icons.bluetooth_connected_rounded
-                : Icons.bluetooth_disabled_rounded,
+                : failed
+                    ? Icons.bluetooth_disabled_rounded
+                    : Icons.bluetooth_searching_rounded,
             size: 18,
             color: color,
           ),
@@ -853,45 +933,38 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  connected
-                      ? (_deviceName ?? 'Scale connected')
-                      : 'Scale not connected',
+                  title,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                     color: CaptainTheme.strongText,
                   ),
                 ),
-                if (connected)
-                  Text(
-                    'Live: $_liveWeight kg',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: CaptainTheme.mutedText,
-                    ),
-                  )
-                else
-                  Text(
-                    'You can still type weights manually',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: CaptainTheme.mutedText,
-                    ),
+                Text(
+                  detail,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: connected ? FontWeight.w600 : FontWeight.w400,
+                    color: CaptainTheme.mutedText,
                   ),
+                ),
               ],
             ),
           ),
-          if (_connecting)
+          if (!connected && _connecting)
             const SizedBox(
               width: 16,
               height: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          else if (!connected)
+          else if (canRetry)
             TextButton(
               onPressed: _connectScale,
-              child: const Text('Connect'),
+              child: Text(
+                _ble.status.value == BleScaleStatus.noPermission
+                    ? 'Allow'
+                    : 'Retry',
+              ),
             ),
         ],
       ),
