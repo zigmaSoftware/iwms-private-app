@@ -13,6 +13,7 @@ import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/bin
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/captain_glass.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/captain_nav_bar.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/trip_completion_nudge.dart';
+import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/driver_extra_collection.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/trip_lifecycle_control.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/waste_breakdown_window.dart';
 import 'package:iwms_private_app/shared/widgets/crew_avatar_stack.dart';
@@ -292,6 +293,14 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
                     )
                   : null,
             ),
+            // Extra collection: offered once every stop is done, then
+            // follows the supervisor's answer (helpDoc 14).
+            if (!locked && !t.isClosed && t.isStarted)
+              ExtraCollectionTripCard(
+                key: ValueKey('extra-${t.assignmentUniqueId}'),
+                trip: t,
+                onChanged: widget.onRefresh,
+              ),
             // Shown once, right when this trip's stops all become resolved.
             // "End Trip" here runs the same confirmAndEndTrip flow.
             if (!locked && t.assignmentUniqueId == _activeNudgeTripId) ...[
@@ -319,10 +328,19 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
               selected: _filter,
               onChanged: (f) => setState(() => _filter = f),
               items: [
-                _SegmentItem(_StopFilter.todo, 'To do', count: todo < 0 ? 0 : todo),
-                _SegmentItem(_StopFilter.done, 'Done', count: p.collected),
-                _SegmentItem(_StopFilter.later, 'Later', count: p.postponed),
-                _SegmentItem(_StopFilter.all, 'All', count: p.total),
+                _SegmentItem(_StopFilter.todo, 'To do',
+                    count: todo < 0 ? 0 : todo,
+                    icon: Icons.local_shipping_outlined),
+                _SegmentItem(_StopFilter.done, 'Done',
+                    count: p.collected,
+                    icon: Icons.check_circle_rounded,
+                    iconColor: CaptainTheme.accent),
+                _SegmentItem(_StopFilter.later, 'Later',
+                    count: p.postponed,
+                    icon: Icons.schedule_rounded,
+                    iconColor: CaptainTheme.warning),
+                _SegmentItem(_StopFilter.all, 'All',
+                    count: p.total, icon: Icons.apps_rounded),
               ],
             ),
             if (t.isMixed) ...[
@@ -567,8 +585,6 @@ class _CrewMemberTile extends StatelessWidget {
               children: [
                 Text(
                   member.displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w800,
@@ -989,14 +1005,13 @@ class _TripStatusCard extends StatelessWidget {
                 Expanded(
                   child: InkWell(
                     onTap: () => _showCrewDialog(context, crew),
-                    child: SizedBox(
-                      height: CaptainTheme.minTap,
+                    child: Container(
+                      constraints: BoxConstraints(minHeight: CaptainTheme.minTap),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
                           crewNames.isEmpty ? 'Crew' : crewNames,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -1198,146 +1213,252 @@ class _NextStopCard extends StatelessWidget {
         ? Icons.delete_outline_rounded
         : (house!.isBulk ? Icons.storefront_outlined : Icons.home_outlined);
 
+    final deep = Color.lerp(CaptainTheme.next, Colors.black, 0.32)!;
+    void collect() => bin != null
+        ? _collectBinStop(context, bin, onChanged)
+        : _collectHouseholdStop(
+            context, house!, trip.assignmentUniqueId, onChanged);
+
     return Container(
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: CaptainTheme.surface,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [CaptainTheme.next, deep],
+        ),
         borderRadius: CaptainTheme.cardRadius,
-        border: Border.all(color: CaptainTheme.next, width: 1.5),
-        boxShadow: CaptainTheme.softShadow,
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.near_me_rounded, size: 16, color: CaptainTheme.next),
-              const SizedBox(width: 6),
-              Text(
-                'NEXT STOP',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                  color: CaptainTheme.next,
-                ),
-              ),
-            ],
+        boxShadow: [
+          BoxShadow(
+            color: CaptainTheme.next.withValues(alpha: 0.35),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _SeqBadge(sequence: sequence, tone: _StopTone.next),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        ],
+      ),
+      child: Stack(
+        children: [
+          // Soft decorative ring, purely visual.
+          Positioned(
+            right: -34,
+            top: -34,
+            child: Container(
+              width: 130,
+              height: 130,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.10), width: 18),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Header chip + stop kind.
+                Row(
                   children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: CaptainTheme.strongText,
-                        height: 1.2,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Icon(kindIcon, size: 15, color: CaptainTheme.mutedText),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            subtitle,
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.near_me_rounded,
+                              size: 14, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text(
+                            'NEXT STOP',
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: CaptainTheme.mutedText,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.9,
+                              color: Colors.white,
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          if (house != null &&
-              (house.isBulk || house.isWithoutQr || house.customerWaiting)) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                if (house.isBulk)
-                  _StopKindBadge(label: 'Bulk', color: CaptainTheme.gold),
-                if (house.isWithoutQr)
-                  _StopKindBadge(label: 'No QR', color: CaptainTheme.mutedText),
-                if (house.customerWaiting) _CustomerHomeBadge(stop: house),
+                const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text(
+                            '$sequence',
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w900,
+                              color: deep,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(kindIcon,
+                                  size: 15,
+                                  color: Colors.white.withValues(alpha: 0.8)),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (house != null &&
+                    (house.isBulk ||
+                        house.isWithoutQr ||
+                        house.customerWaiting)) ...[
+                  const SizedBox(height: 12),
+                  // The badges are styled for light surfaces, so they sit on
+                  // a white tray rather than directly on the gradient.
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.95),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (house.isBulk)
+                          _StopKindBadge(label: 'Bulk', color: CaptainTheme.gold),
+                        if (house.isWithoutQr)
+                          _StopKindBadge(
+                              label: 'No QR', color: CaptainTheme.mutedText),
+                        if (house.customerWaiting)
+                          _CustomerHomeBadge(stop: house),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                // Collect takes all the width it can; Navigate is a square
+                // icon button, so no label can ever clip.
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 54,
+                        child: FilledButton(
+                          onPressed: collect,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: deep,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.scale_rounded, size: 22),
+                                SizedBox(width: 10),
+                                Text(
+                                  'Collect',
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Tooltip(
+                      message: 'Navigate',
+                      child: Semantics(
+                        button: true,
+                        label: 'Navigate to this stop',
+                        child: Material(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: onNavigate,
+                            child: Container(
+                              width: 54,
+                              height: 54,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.5),
+                                    width: 1.2),
+                              ),
+                              child: const Icon(Icons.navigation_rounded,
+                                  size: 24, color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: CaptainTheme.minTap,
-                  child: OutlinedButton.icon(
-                    onPressed: onNavigate,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: CaptainTheme.strongText,
-                      side: BorderSide(color: CaptainTheme.hairline, width: 1.2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: CaptainTheme.controlRadius,
-                      ),
-                    ),
-                    icon: Icon(Icons.navigation_rounded,
-                        size: 20, color: CaptainTheme.next),
-                    label: const Text(
-                      'Navigate',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SizedBox(
-                  height: CaptainTheme.minTap,
-                  child: FilledButton.icon(
-                    onPressed: () => bin != null
-                        ? _collectBinStop(context, bin, onChanged)
-                        : _collectHouseholdStop(
-                            context,
-                            house!,
-                            trip.assignmentUniqueId,
-                            onChanged,
-                          ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: CaptainTheme.success,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: CaptainTheme.controlRadius,
-                      ),
-                    ),
-                    icon: const Icon(Icons.scale_rounded, size: 20),
-                    label: const Text(
-                      'Collect',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
         ],
       ),
@@ -1350,15 +1471,18 @@ class _NextStopCard extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _SegmentItem<T> {
-  const _SegmentItem(this.value, this.label, {this.count});
+  const _SegmentItem(this.value, this.label,
+      {this.count, this.icon, this.iconColor});
 
   final T value;
   final String label;
   final int? count;
+  final IconData? icon;
+  final Color? iconColor;
 }
 
 /// Equal-width segmented control. The main one (To do / Done / Later / All)
-/// shows the count above the label; the compact one (All / Bins / Houses) is
+/// shows a recognizable symbol, count and label; the compact one (All / Bins / Houses) is
 /// a single line.
 class _Segmented<T> extends StatelessWidget {
   const _Segmented({
@@ -1396,20 +1520,25 @@ class _Segmented<T> extends StatelessWidget {
     return Semantics(
       selected: isSelected,
       button: true,
+      label: count == null ? item.label : '${item.label}, $count stops',
+      excludeSemantics: true,
       child: Material(
         color: isSelected ? CaptainTheme.surface : Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.all(Radius.circular(9)),
           side: isSelected
-              ? BorderSide(color: CaptainTheme.hairline)
+              ? BorderSide(color: CaptainTheme.strongText, width: 1.5)
               : BorderSide.none,
         ),
         child: InkWell(
           borderRadius: const BorderRadius.all(Radius.circular(9)),
           onTap: () => onChanged(item.value),
-          child: SizedBox(
-            height: compact ? 40 : 52,
+          child: Container(
+            constraints: BoxConstraints(minHeight: compact ? 40 : 96),
+            padding: compact
+                ? EdgeInsets.zero
+                : const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
             child: Center(
               child: compact
                   ? FittedBox(
@@ -1431,6 +1560,11 @@ class _Segmented<T> extends StatelessWidget {
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (item.icon != null) ...[
+                          Icon(item.icon,
+                              size: 28, color: item.iconColor ?? fg),
+                          const SizedBox(height: 5),
+                        ],
                         if (count != null)
                           Text(
                             '$count',
@@ -1443,7 +1577,7 @@ class _Segmented<T> extends StatelessWidget {
                           ),
                         Text(
                           item.label,
-                          maxLines: 1,
+                          textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight:
