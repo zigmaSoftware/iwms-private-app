@@ -1213,251 +1213,151 @@ class _NextStopCard extends StatelessWidget {
         ? Icons.delete_outline_rounded
         : (house!.isBulk ? Icons.storefront_outlined : Icons.home_outlined);
 
-    final deep = Color.lerp(CaptainTheme.next, Colors.black, 0.32)!;
     void collect() => bin != null
         ? _collectBinStop(context, bin, onChanged)
         : _collectHouseholdStop(
             context, house!, trip.assignmentUniqueId, onChanged);
 
     return Container(
-      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [CaptainTheme.next, deep],
-        ),
-        borderRadius: CaptainTheme.cardRadius,
-        boxShadow: [
-          BoxShadow(
-            color: CaptainTheme.next.withValues(alpha: 0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        color: CaptainTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: CaptainTheme.next, width: 1.2),
       ),
-      child: Stack(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Soft decorative ring, purely visual.
-          Positioned(
-            right: -34,
-            top: -34,
-            child: Container(
-              width: 130,
-              height: 130,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.10), width: 18),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Header chip + stop kind.
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.near_me_rounded,
-                              size: 14, color: Colors.white),
-                          SizedBox(width: 5),
-                          Text(
-                            'NEXT STOP',
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.9,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: CaptainTheme.next,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      '$sequence',
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
                       ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text(
-                            '$sequence',
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w900,
-                              color: deep,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Icon(kindIcon,
-                                  size: 15,
-                                  color: Colors.white.withValues(alpha: 0.8)),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: Colors.white.withValues(alpha: 0.85),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (house != null &&
-                    (house.isBulk ||
-                        house.isWithoutQr ||
-                        house.customerWaiting)) ...[
-                  const SizedBox(height: 12),
-                  // The badges are styled for light surfaces, so they sit on
-                  // a white tray rather than directly on the gradient.
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        if (house.isBulk)
-                          _StopKindBadge(label: 'Bulk', color: CaptainTheme.gold),
-                        if (house.isWithoutQr)
-                          _StopKindBadge(
-                              label: 'No QR', color: CaptainTheme.mutedText),
-                        if (house.customerWaiting)
-                          _CustomerHomeBadge(stop: house),
-                      ],
                     ),
                   ),
-                ],
-                const SizedBox(height: 16),
-                // Collect takes all the width it can; Navigate is a square
-                // icon button, so no label can ever clip.
-                Row(
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 54,
-                        child: FilledButton(
-                          onPressed: collect,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: deep,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          child: const FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.scale_rounded, size: 22),
-                                SizedBox(width: 10),
-                                Text(
-                                  'Collect',
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                    Text(
+                      'NEXT STOP',
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: CaptainTheme.next,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Tooltip(
-                      message: 'Navigate',
-                      child: Semantics(
-                        button: true,
-                        label: 'Navigate to this stop',
-                        child: Material(
-                          color: Colors.white.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(16),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: onNavigate,
-                            child: Container(
-                              width: 54,
-                              height: 54,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.5),
-                                    width: 1.2),
-                              ),
-                              child: const Icon(Icons.navigation_rounded,
-                                  size: 24, color: Colors.white),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.strongText,
+                        height: 1.2,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Icon(kindIcon, size: 13, color: CaptainTheme.mutedText),
+                        const SizedBox(width: 3),
+                        Expanded(
+                          child: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CaptainTheme.mutedText,
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(width: 8),
+              // Navigate is icon-only so no label can wrap on narrow phones.
+              Tooltip(
+                message: 'Navigate',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: onNavigate,
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border:
+                            Border.all(color: CaptainTheme.hairline, width: 1.2),
+                      ),
+                      child: Icon(Icons.navigation_rounded,
+                          size: 20, color: CaptainTheme.next),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (house != null &&
+              (house.isBulk || house.isWithoutQr || house.customerWaiting)) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (house.isBulk)
+                  _StopKindBadge(label: 'Bulk', color: CaptainTheme.gold),
+                if (house.isWithoutQr)
+                  _StopKindBadge(label: 'No QR', color: CaptainTheme.mutedText),
+                if (house.customerWaiting) _CustomerHomeBadge(stop: house),
               ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 40,
+            child: FilledButton.icon(
+              onPressed: collect,
+              style: FilledButton.styleFrom(
+                backgroundColor: CaptainTheme.success,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.scale_rounded, size: 18),
+              label: const Text(
+                'Collect',
+                maxLines: 1,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
             ),
           ),
         ],
