@@ -59,7 +59,8 @@ class _SupervisorBreakdownsScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = friendlyError(e, fallback: 'Could not load breakdown reports.');
+        _error =
+            friendlyError(e, fallback: 'Could not load breakdown reports.');
         _loading = false;
       });
     }
@@ -133,8 +134,7 @@ class _SupervisorBreakdownsScreenState
         _BdFilter.pending => r.isPending,
         _BdFilter.outOfService => !r.isPending && r.canMarkRepaired,
         _BdFilter.repaired => r.isRepaired,
-        _BdFilter.rejected =>
-          r.approvalStatus.toUpperCase() == 'REJECTED',
+        _BdFilter.rejected => r.approvalStatus.toUpperCase() == 'REJECTED',
         _BdFilter.all => true,
       };
 
@@ -142,7 +142,8 @@ class _SupervisorBreakdownsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: widget.breakdownId == null ? 'Breakdowns' : 'Vehicle breakdown',
         subtitle: widget.breakdownId == null
             ? 'Vehicle breakdowns reported by your drivers'
@@ -257,7 +258,8 @@ class _BreakdownCard extends StatelessWidget {
           const SizedBox(height: 12),
           if (!rejected) _Stepper(step: step),
           if (!rejected) const SizedBox(height: 12),
-          Text(r.breakdownReason.isEmpty ? 'No reason given' : r.breakdownReason,
+          Text(
+              r.breakdownReason.isEmpty ? 'No reason given' : r.breakdownReason,
               style: SupervisorText.label
                   .copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
           if (r.breakdownLocation.isNotEmpty || r.breakdownTime.isNotEmpty) ...[
@@ -413,7 +415,8 @@ class _Stepper extends StatelessWidget {
                       color: i <= step
                           ? SupervisorTheme.strongText
                           : SupervisorTheme.faintText,
-                      fontWeight: i == step ? FontWeight.w700 : FontWeight.w500)),
+                      fontWeight:
+                          i == step ? FontWeight.w700 : FontWeight.w500)),
             ],
           ),
         ],
@@ -642,7 +645,8 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
     );
     return InputDecoration(
       labelText: label,
-      labelStyle: SupervisorText.label.copyWith(color: SupervisorTheme.mutedText),
+      labelStyle:
+          SupervisorText.label.copyWith(color: SupervisorTheme.mutedText),
       filled: true,
       fillColor: SupervisorTheme.surface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -705,13 +709,12 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
           currentName.isEmpty
               ? _currentCrewLabel
               : '$_currentCrewLabel ($currentName)',
-          overflow: TextOverflow.ellipsis,
         ),
       ),
       for (final s in staff)
         DropdownMenuItem(
           value: s.uniqueId,
-          child: Text(s.label, overflow: TextOverflow.ellipsis),
+          child: Text(s.label),
         ),
     ];
   }
@@ -766,6 +769,7 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
         DropdownButtonFormField<String>(
           initialValue: _replacementDriverId,
           isExpanded: true,
+          itemHeight: null,
           dropdownColor: SupervisorTheme.surface,
           style: SupervisorText.body,
           decoration: _fieldDecoration('Driver'),
@@ -778,14 +782,14 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
         DropdownButtonFormField<String>(
           initialValue: _replacementOperatorId,
           isExpanded: true,
+          itemHeight: null,
           dropdownColor: SupervisorTheme.surface,
           style: SupervisorText.body,
           decoration: _fieldDecoration('Operator'),
           items: _crewItems(_operators, operatorName),
           onChanged: _saving
               ? null
-              : (v) =>
-                  setState(() => _replacementOperatorId = v ?? _keepCrew),
+              : (v) => setState(() => _replacementOperatorId = v ?? _keepCrew),
         ),
         if (hasStops) ..._stopsSection(++step),
         ..._previewSections(() => ++step),
@@ -801,7 +805,8 @@ class _ReplacementPlanSheetState extends State<_ReplacementPlanSheet> {
               SKeyValueRow(
                 icon: Icons.car_crash_outlined,
                 label: 'Broken vehicle',
-                value: r.breakdownVehicleNo.isEmpty ? '—' : r.breakdownVehicleNo,
+                value:
+                    r.breakdownVehicleNo.isEmpty ? '—' : r.breakdownVehicleNo,
               ),
               SKeyValueRow(
                 icon: Icons.local_shipping_outlined,
@@ -1069,7 +1074,8 @@ class _StepHeader extends StatelessWidget {
             height: 26,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: done ? SupervisorTheme.success : SupervisorTheme.accentSoft,
+              color:
+                  done ? SupervisorTheme.success : SupervisorTheme.accentSoft,
               shape: BoxShape.circle,
             ),
             child: done
@@ -1084,7 +1090,8 @@ class _StepHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: SupervisorText.heading.copyWith(fontSize: 16)),
+                Text(title,
+                    style: SupervisorText.heading.copyWith(fontSize: 16)),
                 if (subtitle != null && subtitle!.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(subtitle!, style: SupervisorText.caption),
@@ -1122,7 +1129,9 @@ class _RadioCard extends StatelessWidget {
       child: Row(
         children: [
           Icon(icon,
-              color: selected ? SupervisorTheme.accent : SupervisorTheme.mutedText),
+              color: selected
+                  ? SupervisorTheme.accent
+                  : SupervisorTheme.mutedText),
           const SizedBox(width: 12),
           Expanded(
             child: Text(label,
@@ -1134,7 +1143,8 @@ class _RadioCard extends StatelessWidget {
             selected
                 ? Icons.radio_button_checked_rounded
                 : Icons.radio_button_off_rounded,
-            color: selected ? SupervisorTheme.accent : SupervisorTheme.faintText,
+            color:
+                selected ? SupervisorTheme.accent : SupervisorTheme.faintText,
           ),
         ],
       ),

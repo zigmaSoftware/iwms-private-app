@@ -72,7 +72,7 @@ class SupervisorAssignmentCard extends StatelessWidget {
         ? const <SupervisorTripAlert>[]
         : a.alerts(serverNow!);
     final primary = _primary();
-    final menu = _menu();
+    final menu = _menu(context);
     final overdue = _overdue(alerts);
     return _CardShell(
       onTap: onTap,
@@ -110,8 +110,19 @@ class SupervisorAssignmentCard extends StatelessWidget {
                 ? 'No collection log recorded'
                 : 'Collection log: ${a.tripLogSummary['status'] ?? 'Unverified'}',
           ),
-        if (primary != null || menu.isNotEmpty)
-          _ActionsRow(primary: primary, menu: menu),
+        if (primary != null || menu.isNotEmpty || _driverPhone != null)
+          _ActionsRow(
+            primary: primary,
+            menu: menu,
+            icons: [
+              if (_hasCrew && !historical)
+                _Action(Icons.groups_outlined, 'Crew',
+                    () => SupervisorCrewDetailSheet.show(context, a.crew!)),
+              if (!historical && _driverPhone != null)
+                _Action(Icons.call_rounded, 'Call driver',
+                    () => callPhone(context, _driverPhone)),
+            ],
+          ),
       ],
     );
   }
@@ -146,8 +157,7 @@ class SupervisorAssignmentCard extends StatelessWidget {
           'Awaiting closure', Icons.pending_actions_rounded, _Tone.ok);
     }
     if (a.isInProgress) {
-      return const _RouteStatus(
-          'In progress', Icons.route_rounded, _Tone.accent);
+      return const _RouteStatus('Running', Icons.route_rounded, _Tone.accent);
     }
     if (a.isScheduled) {
       return const _RouteStatus(
@@ -169,14 +179,16 @@ class SupervisorAssignmentCard extends StatelessWidget {
     final now = serverNow ?? DateTime.now();
     final h = parts.isNotEmpty ? int.tryParse(parts[0]) : null;
     final m = parts.length > 1 ? int.tryParse(parts[1]) : null;
-    if (h == null || m == null) return due.isEmpty ? 'Start overdue' : 'Due $due · overdue';
+    if (h == null || m == null) {
+      return due.isEmpty ? 'Start overdue' : 'Due $due · late';
+    }
     final day = a.tripDate ?? now;
     final late = now.difference(DateTime(day.year, day.month, day.day, h, m));
-    if (late.inMinutes <= 0) return 'Due $due · overdue';
+    if (late.inMinutes <= 0) return 'Due $due · late';
     final lateText = late.inHours > 0
         ? '${late.inHours}h ${late.inMinutes.remainder(60)}m'
         : '${late.inMinutes}m';
-    return 'Due $due · overdue $lateText';
+    return 'Due $due · $lateText late';
   }
 
   IconData get _timeIcon => assignment.isScheduled
@@ -202,9 +214,7 @@ class SupervisorAssignmentCard extends StatelessWidget {
     } else if (a.isInProgress) {
       core = started.isEmpty ? '' : 'Started $started';
     } else if (a.isScheduled) {
-      core = scheduled.isEmpty
-          ? 'Waiting for driver to start'
-          : 'Waiting for driver to start · $scheduled';
+      core = scheduled.isEmpty ? 'Start time not set' : 'Starts $scheduled';
     } else {
       core = scheduled;
     }
@@ -235,6 +245,10 @@ class SupervisorAssignmentCard extends StatelessWidget {
                 ? 'bins'
                 : 'stops';
     final kg = a.totalCollectedWeightKg;
+    if (a.isScheduled && !historical) {
+      return Text('$total $noun planned', style: SupervisorText.caption);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -327,6 +341,24 @@ class SupervisorAssignmentCard extends StatelessWidget {
     );
   }
 
+  /// The phone to call for this trip: the driver, else the operator.
+  String? get _driverPhone {
+    final crew = assignment.crew;
+    for (final m in [crew?.driver, crew?.operator]) {
+      final p = (m?.phone ?? '').trim();
+      if (p.isNotEmpty) return p;
+    }
+    return null;
+  }
+
+  bool get _hasCrew {
+    final c = assignment.crew;
+    return c != null &&
+        (c.driver != null || c.operator != null || c.extraOperators.isNotEmpty);
+  }
+
+  /// One obvious next step per card: track a running trip, otherwise open
+  /// it (the whole card is tappable too).
   _Action? _primary() {
     final a = assignment;
     if (historical) {
@@ -337,22 +369,19 @@ class SupervisorAssignmentCard extends StatelessWidget {
     if (a.isInProgress && !a.awaitingClosure && onNavigate != null) {
       return _Action(Icons.my_location_rounded, 'Track vehicle', onNavigate!);
     }
-    if (onTap == null) return null;
-    return _Action(
-        a.awaitingClosure
-            ? Icons.arrow_forward_rounded
-            : Icons.visibility_rounded,
-        'View trip',
-        onTap!);
+    return onTap == null
+        ? null
+        : _Action(Icons.visibility_outlined, 'View trip', onTap!);
   }
 
-  List<_Action> _menu() {
+  List<_Action> _menu(BuildContext context) {
+    final a = assignment;
     if (historical) return const [];
-    final primaryIsDetails = _primary()?.label == 'View trip';
+    final primaryIsView = !(a.isInProgress && !a.awaitingClosure && onNavigate != null);
     return [
-      if (onTap != null && !primaryIsDetails)
+      if (onTap != null && !primaryIsView)
         _Action(Icons.info_outline_rounded, 'Trip details', onTap!),
-      if (onActions != null && assignment.isRemaining)
+      if (onActions != null && a.isRemaining)
         _Action(Icons.tune_rounded, 'Trip actions', onActions!),
       if (onNoCollection != null)
         _Action(
@@ -467,21 +496,16 @@ class SupervisorRoutesSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SSectionHeader(
-      title: "Today's routes",
+      title: 'Trips today',
       count: routes,
       trailing: needsAttention > 0
           ? SPill(
-              label: '$needsAttention need${needsAttention == 1 ? 's' : ''} attention',
+              label: '$needsAttention need attention',
+              icon: Icons.error_outline_rounded,
               color: SupervisorTheme.danger,
               soft: SupervisorTheme.dangerSoft,
-              icon: Icons.error_rounded,
             )
-          : const SPill(
-              label: 'All on track',
-              color: SupervisorTheme.success,
-              soft: SupervisorTheme.successSoft,
-              icon: Icons.check_circle_rounded,
-            ),
+          : null,
     );
   }
 }
@@ -571,14 +595,14 @@ class _CardShell extends StatelessWidget {
         color: SupervisorTheme.surface,
         borderRadius: _Palette.radius,
         border: Border.all(color: SupervisorTheme.hairline),
-        boxShadow: SupervisorTheme.softShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
         clipBehavior: Clip.antiAlias,
         borderRadius: _Palette.radius,
         child: DefaultTextStyle.merge(
-          style: const TextStyle(color: _Palette.fg, fontSize: 14, height: 1.35),
+          style:
+              const TextStyle(color: _Palette.fg, fontSize: 14, height: 1.35),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -689,8 +713,6 @@ class _RouteTitle extends StatelessWidget {
               style: const TextStyle(
                   fontWeight: FontWeight.w500, color: _Palette.muted)),
       ]),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: muted ? 16 : 18,
         fontWeight: FontWeight.w700,
@@ -734,13 +756,11 @@ class _CrewLine extends StatelessWidget {
     required this.icon,
     required this.lead,
     required this.vehicleNo,
-    this.leadStyle,
   });
 
   final IconData? icon;
   final String lead;
   final String vehicleNo;
-  final TextStyle? leadStyle;
 
   static final _plate = RegExp(r'^([A-Z]{2})(\d{1,2})([A-Z]{1,3})(\d{1,4})$');
 
@@ -764,13 +784,10 @@ class _CrewLine extends StatelessWidget {
             Flexible(
               child: Text(
                 lead,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: leadStyle ??
-                    const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: _Palette.fg),
+                style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: _Palette.fg),
               ),
             ),
           ],
@@ -810,36 +827,39 @@ class _TeamLine extends StatelessWidget {
       label: assigned
           ? 'Team ${plan.teamCode}: ${faces.map((f) => f.name).join(', ')}'
           : 'No team assigned',
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (assigned && faces.isNotEmpty) ...[
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: crew == null
-                  ? null
-                  : () => SupervisorCrewDetailSheet.show(context, crew),
-              child: _AvatarStack(faces: faces),
-            ),
-            const SizedBox(width: 10),
-          ] else ...[
-            const Icon(Icons.groups_outlined, size: 18, color: _Palette.muted),
-            const SizedBox(width: 6),
-          ],
-          Expanded(
-            child: _CrewLine(
-              icon: null,
-              lead: assigned
-                  // Non-breaking hyphens keep "ASHI-CHRE-01" whole.
-                  ? plan.teamCode.replaceAll('-', '‑')
-                  : 'No team assigned',
-              vehicleNo: vehicle,
-              leadStyle: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: assigned ? _Palette.fg : SupervisorTheme.warning,
+          Row(children: [
+            if (assigned && faces.isNotEmpty) ...[
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: crew == null
+                    ? null
+                    : () => SupervisorCrewDetailSheet.show(context, crew),
+                child: _AvatarStack(faces: faces),
               ),
-            ),
-          ),
+              const SizedBox(width: 10),
+            ] else ...[
+              const Icon(Icons.groups_outlined,
+                  size: 18, color: _Palette.muted),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+                child: Text(
+                    assigned
+                        ? plan.teamCode.replaceAll('-', '‑')
+                        : 'No team assigned',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            assigned ? _Palette.fg : SupervisorTheme.warning))),
+          ]),
+          if (vehicle.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SPlateChip(vehicle),
+          ],
         ],
       ),
     );
@@ -964,11 +984,18 @@ class _MetaLine extends StatelessWidget {
   }
 }
 
+/// Compact action row: [Call driver] [Track] … [⋯]. The card itself opens
+/// the trip, so there is no big "View trip" button.
 class _ActionsRow extends StatelessWidget {
-  const _ActionsRow({required this.primary, required this.menu});
+  const _ActionsRow(
+      {required this.primary, required this.menu, this.icons = const []});
 
   final _Action? primary;
   final List<_Action> menu;
+
+  /// Secondary one-tap actions (crew, call) as 48dp icon buttons, so the
+  /// row still fits a 320dp phone at large text.
+  final List<_Action> icons;
 
   @override
   Widget build(BuildContext context) {
@@ -977,15 +1004,34 @@ class _ActionsRow extends StatelessWidget {
       children: [
         if (p != null)
           Expanded(
-            child: SPrimaryButton(
+            child: SSecondaryButton(
               label: p.label,
               icon: p.icon,
-              expand: true,
               onPressed: p.enabled ? p.onPressed : null,
             ),
           )
         else
           const Spacer(),
+        for (final a in icons) ...[
+          const SizedBox(width: 8),
+          SizedBox.square(
+            dimension: SupervisorTheme.minTap,
+            child: IconButton(
+              tooltip: a.label,
+              onPressed: a.onPressed,
+              style: IconButton.styleFrom(
+                backgroundColor: SupervisorTheme.surface,
+                foregroundColor: a.icon == Icons.call_rounded
+                    ? SupervisorTheme.success
+                    : _Palette.fg,
+                side: const BorderSide(color: SupervisorTheme.inputLine),
+                shape: const RoundedRectangleBorder(
+                    borderRadius: SupervisorTheme.controlRadius),
+              ),
+              icon: Icon(a.icon, size: 22),
+            ),
+          ),
+        ],
         if (menu.isNotEmpty) ...[
           const SizedBox(width: 8),
           _MoreButton(items: menu),
@@ -1110,8 +1156,6 @@ class _AlertsFooter extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -1177,8 +1221,6 @@ class _CompletedRow extends StatelessWidget {
                               fontWeight: FontWeight.w500,
                               color: _Palette.muted)),
                   ]),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,

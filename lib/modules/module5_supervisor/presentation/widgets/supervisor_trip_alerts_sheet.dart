@@ -178,14 +178,14 @@ class SupervisorTripAlertsSheet extends StatelessWidget {
         return (
           label: 'Change vehicle',
           onPressed: () => then(() async {
-            final changed = await SupervisorChangeVehicleSheet.show(
-              navigator.context,
-              assignmentId: id,
-              tripDate: alert.date,
-              currentVehicleNo: vehicleNo ?? '',
-            );
-            if (changed == true) onChanged?.call();
-          }),
+                final changed = await SupervisorChangeVehicleSheet.show(
+                  navigator.context,
+                  assignmentId: id,
+                  tripDate: alert.date,
+                  currentVehicleNo: vehicleNo ?? '',
+                );
+                if (changed == true) onChanged?.call();
+              }),
         );
       case TripAlertKind.retrip:
         return (label: 'Decide', onPressed: () => then(decideRetrip));
@@ -444,16 +444,12 @@ class _WaitingCustomersState extends State<_WaitingCustomers> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(stop.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                       color: SupervisorTripAlertsSheet._fg)),
               if (stop.subtitle != null)
                 Text(stop.subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontSize: 13, color: SupervisorTripAlertsSheet._muted)),
             ],

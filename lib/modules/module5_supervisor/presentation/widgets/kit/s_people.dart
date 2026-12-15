@@ -15,11 +15,8 @@ class SAvatar extends StatelessWidget {
   final double size;
 
   static String initialsOf(String name) {
-    final parts = name
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((p) => p.isNotEmpty)
-        .toList();
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first[0].toUpperCase();
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
@@ -131,8 +128,6 @@ class SPersonRow extends StatelessWidget {
                   children: [
                     Text(
                       name.trim().isEmpty ? 'Unassigned' : name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: SupervisorText.label.copyWith(
                         fontSize: 15,
                         color: name.trim().isEmpty
@@ -143,17 +138,15 @@ class SPersonRow extends StatelessWidget {
                     if (subtitle != null && subtitle!.trim().isNotEmpty)
                       Text(
                         subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: SupervisorText.caption,
                       ),
+                    if (hasStatus) ...[
+                      const SizedBox(height: 6),
+                      SStatusPill(status, label: statusLabel),
+                    ],
                   ],
                 ),
               ),
-              if (hasStatus) ...[
-                const SizedBox(width: 8),
-                SStatusPill(status, label: statusLabel),
-              ],
               if (trailing != null) ...[
                 const SizedBox(width: 4),
                 trailing!,

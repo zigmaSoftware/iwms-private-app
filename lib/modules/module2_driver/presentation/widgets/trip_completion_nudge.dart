@@ -20,7 +20,8 @@ import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/tri
 /// whether the nudge should appear at all.
 bool isFullyResolved(OperatorTripToday trip) {
   final total = trip.progress.total;
-  return total > 0 && trip.progress.resolved == total;
+  return (total > 0 && trip.progress.resolved == total) ||
+      (total == 0 && trip.transferredStops.isNotEmpty);
 }
 
 /// How many of [trip]'s stops were postponed (Collect Later / Skipped) rather

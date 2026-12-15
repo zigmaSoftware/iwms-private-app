@@ -72,6 +72,15 @@ String describeRequestFailure(Object error,
         if (code == 401) {
           return 'Your session has expired. Sign in again.';
         }
+        if (code != null && code >= 400 && code < 500) {
+          final body = error.response?.data;
+          if (body is Map) {
+            for (final key in ['detail', 'message', 'error']) {
+              final text = body[key];
+              if (text is String && text.trim().isNotEmpty) return text.trim();
+            }
+          }
+        }
         if (code != null && code >= 500) {
           return 'The server had a problem handling that. Try again shortly.';
         }

@@ -12,6 +12,11 @@ import 'package:iwms_private_app/data/repositories/operator_trip_repository.dart
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/captain_theme.dart';
 import 'package:iwms_private_app/shared/services/collection_photo_proof_service.dart';
 import 'package:iwms_private_app/shared/widgets/collection_photo_permission_dialog.dart';
+import 'package:iwms_private_app/modules/module3_operator/services/generateunique_id.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:iwms_private_app/logic/auth/auth_bloc.dart';
+import 'package:iwms_private_app/logic/auth/auth_state.dart';
+import 'package:iwms_private_app/modules/module2_driver/data/pending_bin_scan_queue.dart';
 
 /// Modal sheet for confirming a bin collection.
 ///
@@ -27,6 +32,7 @@ class BinDetailSheet extends StatefulWidget {
 }
 
 class _BinDetailSheetState extends State<BinDetailSheet> {
+  final String _submissionId = UniqueIdService.generateScreenUniqueId();
   final TextEditingController _weightCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
   final ImagePicker _picker = ImagePicker();
@@ -45,9 +51,45 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
   bool _capturing = false;
   bool _submitting = false;
   bool _statusSubmitting = false;
+  bool _queued = false;
   String? _errorMessage;
 
   OperatorTripRepository get _repo => GetIt.instance<OperatorTripRepository>();
+
+  bool _isNetworkFailure(OperatorTripException error) => const {
+        'NETWORK_TIMEOUT',
+        'NETWORK_UNREACHABLE',
+        'NETWORK_ERROR'
+      }.contains(error.code);
+
+  Future<bool> _savePending({
+    required String action,
+    double? weightKg,
+    double? latitude,
+    double? longitude,
+    String? statusReason,
+    File? beforePhoto,
+    File? afterPhoto,
+  }) async {
+    final state = context.read<AuthBloc>().state;
+    final ownerId = state is AuthStateAuthenticated ? state.emp_id : null;
+    if (ownerId == null || ownerId.isEmpty) return false;
+    await PendingBinScanQueue.instance.save(
+      ownerId: ownerId,
+      submissionId: _submissionId,
+      binQr: widget.validation.bin.scanValue,
+      action: action,
+      weightKg: weightKg,
+      latitude: latitude,
+      longitude: longitude,
+      notes: _notesCtrl.text.trim(),
+      statusReason: statusReason,
+      beforePhoto: beforePhoto,
+      afterPhoto: afterPhoto,
+    );
+    if (mounted) setState(() => _queued = true);
+    return true;
+  }
 
   @override
   void dispose() {
@@ -123,6 +165,8 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
     try {
       final result = await _repo.scanBin(
         binQr: widget.validation.bin.scanValue,
+        clientSubmissionId: _submissionId,
+        proofVersion: '2',
         weightKg: weight,
         // The after photo is the moment of collection, so its fix is the
         // collection location.
@@ -136,6 +180,21 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
       Navigator.of(context).pop(result);
     } on OperatorTripException catch (e) {
       if (!mounted) return;
+      if (_isNetworkFailure(e)) {
+        try {
+          if (await _savePending(
+            action: 'collect',
+            weightKg: weight,
+            latitude: after.latitude,
+            longitude: after.longitude,
+            beforePhoto: before.file,
+            afterPhoto: after.file,
+          )) {
+            if (mounted) setState(() => _submitting = false);
+            return;
+          }
+        } catch (_) {}
+      }
       setState(() {
         _submitting = false;
         _errorMessage = _friendlyMessage(e);
@@ -199,6 +258,7 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
     try {
       final result = await _repo.scanBin(
         binQr: widget.validation.bin.scanValue,
+        clientSubmissionId: _submissionId,
         action: action,
         latitude: proof?.latitude ?? location?.latitude,
         longitude: proof?.longitude ?? location?.longitude,
@@ -210,6 +270,20 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
       Navigator.of(context).pop(result);
     } on OperatorTripException catch (e) {
       if (!mounted) return;
+      if (_isNetworkFailure(e)) {
+        try {
+          if (await _savePending(
+            action: action,
+            latitude: proof?.latitude ?? location?.latitude,
+            longitude: proof?.longitude ?? location?.longitude,
+            statusReason: reason.trim(),
+            beforePhoto: proof?.file,
+          )) {
+            if (mounted) setState(() => _statusSubmitting = false);
+            return;
+          }
+        } catch (_) {}
+      }
       setState(() {
         _statusSubmitting = false;
         _errorMessage = _friendlyMessage(e);
@@ -242,7 +316,8 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
           widget.validation.assignment['unique_id']?.toString();
       return _proofService.stamp(
         source: File(captured.path),
-        wasteType: '${widget.validation.bin.wasteType?.name ?? 'BIN'} - $suffix',
+        wasteType:
+            '${widget.validation.bin.wasteType?.name ?? 'BIN'} - $suffix',
         stopLabel: widget.validation.collectionPoint.name,
         assignmentId: assignmentId,
         weightKg: weightKg,
@@ -354,8 +429,8 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                             onScale: () async {
                               final kg = await DriverScaleSheet.show(context);
                               if (kg == null || !mounted) return;
-                              setState(() => _weightCtrl.text =
-                                  kg.toStringAsFixed(2));
+                              setState(() =>
+                                  _weightCtrl.text = kg.toStringAsFixed(2));
                             },
                           ),
                           const SizedBox(height: 12),
@@ -392,18 +467,32 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                             const SizedBox(height: 12),
                             _ErrorBanner(message: _errorMessage!),
                           ],
+                          if (_queued) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              'Saved on this phone · waiting to upload. You can close this sheet and continue. The trip updates after the server confirms it.',
+                              style: TextStyle(
+                                  color: CaptainTheme.success,
+                                  fontWeight: FontWeight.w700),
+                            ),
+                          ],
                           const SizedBox(height: 18),
                           _SubmitButton(
                             loading: _submitting || _capturing,
-                            label: _before == null
-                                ? 'Capture before photo'
-                                : _after == null
-                                    ? 'Capture after photo'
-                                    : 'Submit',
+                            label: _queued
+                                ? 'Pending upload'
+                                : _before == null
+                                    ? 'Capture before photo'
+                                    : _after == null
+                                        ? 'Capture after photo'
+                                        : 'Submit',
                             icon: _after == null
                                 ? Icons.photo_camera_rounded
                                 : Icons.check_rounded,
-                            onTap: (_submitting || _statusSubmitting || _capturing)
+                            onTap: (_queued ||
+                                    _submitting ||
+                                    _statusSubmitting ||
+                                    _capturing)
                                 ? null
                                 : _primaryAction,
                           ),
@@ -416,7 +505,9 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                                   icon: Icons.schedule_rounded,
                                   color: CaptainTheme.gold,
                                   loading: _statusSubmitting,
-                                  onTap: (_submitting || _statusSubmitting)
+                                  onTap: (_queued ||
+                                          _submitting ||
+                                          _statusSubmitting)
                                       ? null
                                       : () => _openStatusReasonSheet(
                                             action: 'collect_later',
@@ -438,7 +529,9 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
                                   icon: Icons.report_gmailerrorred_rounded,
                                   color: CaptainTheme.danger,
                                   loading: _statusSubmitting,
-                                  onTap: (_submitting || _statusSubmitting)
+                                  onTap: (_queued ||
+                                          _submitting ||
+                                          _statusSubmitting)
                                       ? null
                                       : () => _openStatusReasonSheet(
                                             action: 'not_available',
@@ -1158,7 +1251,8 @@ class _PhotoSlot extends StatelessWidget {
             decoration: BoxDecoration(
               color: CaptainTheme.surfaceMuted,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: borderColor, width: active || done ? 2 : 1),
+              border:
+                  Border.all(color: borderColor, width: active || done ? 2 : 1),
             ),
             child: Stack(
               fit: StackFit.expand,

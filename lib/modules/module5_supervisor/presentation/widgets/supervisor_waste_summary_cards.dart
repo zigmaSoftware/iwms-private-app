@@ -17,7 +17,17 @@ enum _WasteRange { day, week, month, custom }
 /// / each other stream) whose legend rows open the per-vehicle sheet, and —
 /// behind its env flag — the bin / household source split.
 class SupervisorWasteSummaryCards extends StatefulWidget {
-  const SupervisorWasteSummaryCards({super.key});
+  const SupervisorWasteSummaryCards(
+      {super.key,
+      this.compact = false,
+      this.refreshToken,
+      this.showHeader = true});
+
+  final bool compact;
+
+  /// False inside the breakdown sheet, whose title already says it.
+  final bool showHeader;
+  final DateTime? refreshToken;
 
   @override
   State<SupervisorWasteSummaryCards> createState() =>
@@ -36,11 +46,22 @@ class _SupervisorWasteSummaryCardsState
   DateTime _anchorDate = DateTime.now();
   DateTimeRange? _customRange;
 
+  /// Compact row only: today's split shown in place.
+  bool _compactOpen = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant SupervisorWasteSummaryCards oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken) {
+      if (widget.compact) _anchorDate = DateTime.now();
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -220,8 +241,8 @@ class _SupervisorWasteSummaryCardsState
   bool get _canStep => _range != _WasteRange.custom;
 
   DateTime _shifted(int dir) => switch (_range) {
-        _WasteRange.day => DateTime(
-            _anchorDate.year, _anchorDate.month, _anchorDate.day + dir),
+        _WasteRange.day =>
+          DateTime(_anchorDate.year, _anchorDate.month, _anchorDate.day + dir),
         _WasteRange.week => DateTime(
             _anchorDate.year, _anchorDate.month, _anchorDate.day + 7 * dir),
         _WasteRange.month =>
@@ -261,6 +282,24 @@ class _SupervisorWasteSummaryCardsState
     SupervisorTheme.chartFill,
     SupervisorTheme.neutral,
   ];
+
+  void _openFull(BuildContext context) {
+    if (_error != null) {
+      _load();
+      return;
+    }
+    final bloc = context.read<SupervisorBloc>();
+    SSheet.show<void>(
+      context,
+      builder: (_) => BlocProvider<SupervisorBloc>.value(
+        value: bloc,
+        child: const SSheet(
+          title: 'Waste collected',
+          child: SupervisorWasteSummaryCards(showHeader: false),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -324,13 +363,110 @@ class _SupervisorWasteSummaryCardsState
       }
     }
 
+    if (widget.compact) {
+      // One quiet row with today's total. Tapping it opens the split in
+      // place (no sheet to dismiss); other periods are one link further.
+      final shown = segments.where((x) => x.kg > 0).toList();
+      final failed = _error != null;
+      final open = _compactOpen && !failed && !_loading;
+      return SCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              borderRadius: SupervisorTheme.cardRadius,
+              onTap: failed || _loading
+                  ? null
+                  : () => setState(() => _compactOpen = !_compactOpen),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 60),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                  child: Row(
+                    children: [
+                      const SIconSquare(
+                        icon: Icons.scale_rounded,
+                        color: SupervisorTheme.success,
+                        soft: SupervisorTheme.successSoft,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text('Collected today',
+                            style: SupervisorText.label.copyWith(
+                                color: SupervisorTheme.mutedText)),
+                      ),
+                      if (failed)
+                        TextButton(onPressed: _load, child: const Text('Retry'))
+                      else ...[
+                        Text(
+                          _loading ? '—' : _fmt(totalKg),
+                          style: SupervisorText.heading.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ]),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                            open
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            color: SupervisorTheme.faintText),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (open)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (totalKg > 0) ...[
+                      _StackedBar(
+                        total: totalKg,
+                        parts: [for (final x in shown) (x.kg, x.color)],
+                      ),
+                      const SizedBox(height: 4),
+                      for (final x in shown)
+                        _LegendRow(
+                          label: x.label,
+                          value: _fmt(x.kg),
+                          pct: x.kg / totalKg,
+                          color: x.color,
+                        ),
+                    ] else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text('Nothing weighed yet today',
+                            style: SupervisorText.caption),
+                      ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => _openFull(context),
+                        icon: const Icon(Icons.date_range_rounded, size: 18),
+                        label: const Text('Other days and vehicles'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
     final binKg = sum((e) => e.isBin);
     final householdKg = sum((e) => e.isHousehold);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SSectionHeader(title: 'Waste collected'),
+        if (widget.showHeader) const SSectionHeader(title: 'Waste collected'),
         SSegmented<_WasteRange>(
           selected: _range,
           onChanged: _setRange,
@@ -631,10 +767,7 @@ class _LegendRow extends StatelessWidget {
               ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: SupervisorText.body),
+              child: Text(label, style: SupervisorText.body),
             ),
             Text(
               value,

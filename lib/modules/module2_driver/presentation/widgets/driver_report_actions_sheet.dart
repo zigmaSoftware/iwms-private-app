@@ -8,16 +8,19 @@ import 'package:iwms_private_app/modules/module2_driver/presentation/widgets/dri
 
 /// The driver header's action button opens this — a grid of trip actions:
 /// Extra collection and Weigh first (the everyday ones), then the reports.
-/// "Extra staff", "Emergency" and "Others" are still placeholders.
 class DriverReportActionsSheet extends StatelessWidget {
-  const DriverReportActionsSheet({super.key});
+  const DriverReportActionsSheet({super.key, this.onWeighmentSaved});
 
-  static Future<void> show(BuildContext context) {
+  final Future<void> Function()? onWeighmentSaved;
+
+  static Future<void> show(BuildContext context,
+      {Future<void> Function()? onWeighmentSaved}) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const DriverReportActionsSheet(),
+      builder: (_) =>
+          DriverReportActionsSheet(onWeighmentSaved: onWeighmentSaved),
     );
   }
 
@@ -75,7 +78,7 @@ class DriverReportActionsSheet extends StatelessWidget {
                   // nearby stops from other crews' trips.
                   _ActionCard(
                     icon: Icons.add_circle_outline_rounded,
-                    label: 'Extra',
+                    label: 'Request extra stops',
                     color: CaptainTheme.accent,
                     onTap: () {
                       Navigator.of(context).pop();
@@ -87,9 +90,12 @@ class DriverReportActionsSheet extends StatelessWidget {
                     icon: Icons.scale_rounded,
                     label: 'Weigh',
                     color: CaptainTheme.success,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      DriverWeighmentScreen.push(context);
+                    onTap: () async {
+                      final navigator = Navigator.of(context);
+                      navigator.pop();
+                      final saved =
+                          await DriverWeighmentScreen.push(navigator.context);
+                      if (saved == true) await onWeighmentSaved?.call();
                     },
                   ),
                   _ActionCard(
@@ -113,37 +119,12 @@ class DriverReportActionsSheet extends StatelessWidget {
                       DriverReportDelaySheet.show(context);
                     },
                   ),
-                  _ActionCard(
-                    icon: Icons.groups_2_rounded,
-                    label: 'Extra staff',
-                    color: CaptainTheme.info,
-                    onTap: () => _comingSoon(context),
-                  ),
-                  _ActionCard(
-                    icon: Icons.emergency_share_rounded,
-                    label: 'Emergency',
-                    color: CaptainTheme.danger,
-                    onTap: () => _comingSoon(context),
-                  ),
-                  _ActionCard(
-                    icon: Icons.more_horiz_rounded,
-                    label: 'Others',
-                    color: CaptainTheme.mutedText,
-                    onTap: () => _comingSoon(context),
-                  ),
                 ],
               ),
             ),
           ],
         ),
       ),
-    );
-  }
-
-  void _comingSoon(BuildContext context) {
-    Navigator.of(context).pop();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Coming soon.')),
     );
   }
 }

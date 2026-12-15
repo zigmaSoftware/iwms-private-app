@@ -154,7 +154,8 @@ class _DriverExtraCollectionSheetState
     if (spareText.isNotEmpty) {
       spare = int.tryParse(spareText);
       if (spare == null || spare <= 0) {
-        setState(() => _error = 'Enter the spare room in kg, or leave it empty.');
+        setState(
+            () => _error = 'Enter the spare room in kg, or leave it empty.');
         return;
       }
     }
@@ -203,8 +204,8 @@ class _DriverExtraCollectionSheetState
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Container(
-        constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.9),
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.9),
         decoration: BoxDecoration(
           color: CaptainTheme.surface,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -232,7 +233,8 @@ class _DriverExtraCollectionSheetState
                                   fontSize: 19,
                                   fontWeight: FontWeight.w800,
                                   color: CaptainTheme.strongText)),
-                          Text('All stops done and room left? Ask for nearby stops.',
+                          Text(
+                              'All stops done and room left? Ask for nearby stops.',
                               style: TextStyle(
                                   fontSize: 14, color: CaptainTheme.mutedText)),
                         ],
@@ -251,7 +253,8 @@ class _DriverExtraCollectionSheetState
                 Container(
                   padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
                   decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: CaptainTheme.hairline)),
+                    border:
+                        Border(top: BorderSide(color: CaptainTheme.hairline)),
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -608,9 +611,13 @@ class _ExtraCollectionTripCardState extends State<ExtraCollectionTripCard> {
       return _Card(
         color: CaptainTheme.success,
         icon: Icons.add_location_alt_rounded,
-        title: n == 0 ? 'Extra stops assigned' : '$n extra ${n == 1 ? 'stop' : 'stops'} added',
-        message: 'They are on your stop list now. Collect them, then end the trip.',
-        trailing: _Dismiss(onTap: () => setState(() => _dismissedId = r.uniqueId)),
+        title: n == 0
+            ? 'Extra stops assigned'
+            : '$n extra ${n == 1 ? 'stop' : 'stops'} added',
+        message:
+            'They are on your stop list now. Collect them, then end the trip.',
+        trailing:
+            _Dismiss(onTap: () => setState(() => _dismissedId = r.uniqueId)),
       );
     }
     if (r != null && (r.isNotAssigned || r.isExpired)) {
@@ -624,10 +631,14 @@ class _ExtraCollectionTripCardState extends State<ExtraCollectionTripCard> {
         action: _CardAction(
           label: 'Weigh',
           icon: Icons.scale_rounded,
-          onTap: () => DriverWeighmentScreen.push(context,
-              tripId: widget.trip.assignmentUniqueId),
+          onTap: () async {
+            final saved = await DriverWeighmentScreen.push(context,
+                tripId: widget.trip.assignmentUniqueId);
+            if (saved == true && mounted) await widget.onChanged();
+          },
         ),
-        trailing: _Dismiss(onTap: () => setState(() => _dismissedId = r.uniqueId)),
+        trailing:
+            _Dismiss(onTap: () => setState(() => _dismissedId = r.uniqueId)),
       );
     }
     if (_eligible) {
@@ -731,7 +742,8 @@ class _Card extends StatelessWidget {
 }
 
 class _CardAction {
-  const _CardAction({required this.label, required this.icon, required this.onTap});
+  const _CardAction(
+      {required this.label, required this.icon, required this.onTap});
   final String label;
   final IconData icon;
   final VoidCallback onTap;

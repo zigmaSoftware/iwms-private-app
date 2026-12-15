@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'scale_reading.dart';
+import 'ble_scan_pacer.dart';
 
 /// Where the link to the scale is.
 enum BleScaleStatus {
@@ -79,8 +80,15 @@ class BleScaleService {
   Timer? _scanTimeout;
   Timer? _reconnectTimer;
   Timer? _watchdog;
+  Timer? _idleStopTimer;
+  static const idleStopDelay = Duration(minutes: 5);
   int _reconnectAttempt = 0;
   bool _wanted = false;
+  final BleScanPacer _scanPacer = BleScanPacer();
+  bool _scanStarting = false;
+  bool _scanThrottled = false;
+
+  bool get scanThrottled => _scanThrottled;
 
   /// Devices seen in the current scan (diagnostics).
   final Map<String, String> _seen = {};
@@ -99,6 +107,10 @@ class BleScaleService {
 
   /// Start (or keep) reading the scale.
   Future<void> start() async {
+    // Opening another collection sheet reuses the existing broadcast scan or
+    // GATT link. The idle timer is only for time between sheets.
+    _idleStopTimer?.cancel();
+    _idleStopTimer = null;
     _wanted = true;
     if (status.value == BleScaleStatus.connected ||
         status.value == BleScaleStatus.connecting ||
@@ -126,18 +138,25 @@ class BleScaleService {
       return;
     }
     _deviceId ??= (await SharedPreferences.getInstance()).getString(_prefsKey);
-    _scan();
+    await _scan();
   }
 
-  /// Called when the scale screen closes. A broadcast scale has no link to
-  /// keep, so scanning stops (battery); a GATT link stays up for the next
-  /// bin.
+  /// Called when a collection sheet closes. A broadcast scale transmits its
+  /// weight through advertisements, so keeping it ready means keeping its
+  /// scan alive. Reuse that scan across nearby stops, then stop after a quiet
+  /// interval to avoid scanning for the rest of the shift. GATT stays linked.
   Future<void> release() async {
     if (mode == BleScaleMode.gatt && isConnected) return;
-    await stop();
+    _idleStopTimer?.cancel();
+    _idleStopTimer = Timer(idleStopDelay, () {
+      _idleStopTimer = null;
+      unawaited(stop());
+    });
   }
 
   Future<void> stop() async {
+    _idleStopTimer?.cancel();
+    _idleStopTimer = null;
     _wanted = false;
     _reconnectTimer?.cancel();
     _watchdog?.cancel();
@@ -196,24 +215,57 @@ class BleScaleService {
       d.name.toLowerCase().contains(gattNameHint) ||
       d.serviceUuids.contains(serviceUuid);
 
-  void _scan() {
-    status.value = BleScaleStatus.scanning;
-    _seen.clear();
-    debugPrint('[scale] scan start');
-    _scanSub?.cancel();
-    _scanTimeout?.cancel();
+  Future<void> _scan() async {
+    if (!_wanted || _scanStarting) return;
+    _scanStarting = true;
+    try {
+      final oldScan = _scanSub;
+      _scanSub = null;
+      await oldScan?.cancel();
+      if (!_wanted) return;
+      final wait = _scanPacer.delayUntilNext(DateTime.now());
+      if (wait > Duration.zero) {
+        _scanThrottled = true;
+        lastError =
+            'Android is pausing Bluetooth searches after frequent retries. '
+            'Keep the scale on and wait about ${wait.inSeconds + 1} seconds; search will resume automatically.';
+        status.value = BleScaleStatus.reconnecting;
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(wait, () {
+          if (_wanted) unawaited(_scan());
+        });
+        return;
+      }
+      _scanThrottled = false;
+      lastError = null;
+      status.value = BleScaleStatus.scanning;
+      _seen.clear();
+      debugPrint('[scale] scan start');
+      _scanPacer.recordStart(DateTime.now());
+      _scanTimeout?.cancel();
 
-    // No scan filter: the broadcast scale is matched by its manufacturer
-    // data (and name), GATT models by name / service.
-    _scanSub = _ble
-        .scanForDevices(
-            withServices: const [],
-            scanMode: ScanMode.lowLatency,
-            requireLocationServicesEnabled: false)
-        .listen(_onDiscovered, onError: (Object e) {
-      debugPrint('[scale] scan error: $e');
-      _fail('Scan failed: $e');
-    });
+      // No scan filter: the broadcast scale is matched by its manufacturer
+      // data (and name), GATT models by name / service.
+      _scanSub = _ble.scanForDevices(
+          withServices: const [],
+          scanMode: ScanMode.lowLatency,
+          requireLocationServicesEnabled:
+              false).listen(_onDiscovered, onError: (Object e) {
+        debugPrint('[scale] scan error: $e');
+        if (!_wanted) return;
+        final message = e.toString();
+        if (message.contains('Undocumented scan throttle') ||
+            message.contains('SCANNING_TOO_FREQUENTLY')) {
+          _scanPacer.recordThrottle(DateTime.now());
+          _scanThrottled = true;
+          _scheduleReconnect();
+        } else {
+          _fail('Scan failed: $e');
+        }
+      });
+    } finally {
+      _scanStarting = false;
+    }
 
     _scanTimeout = Timer(const Duration(seconds: 15), () {
       if (status.value != BleScaleStatus.scanning) return;
@@ -272,8 +324,7 @@ class BleScaleService {
       mode = BleScaleMode.broadcast;
       _deviceId = d.id;
       deviceName.value = d.name.trim().isEmpty ? broadcastName : d.name.trim();
-      SharedPreferences.getInstance()
-          .then((p) => p.setString(_prefsKey, d.id));
+      SharedPreferences.getInstance().then((p) => p.setString(_prefsKey, d.id));
     }
     lastPacketAt = now;
     reading.value = r.withLocked(_settled(now, r));
@@ -322,12 +373,12 @@ class BleScaleService {
     _connSub?.cancel();
     _connSub = _ble
         .connectToDevice(
-          id: id,
-          servicesWithCharacteristicsToDiscover: {
-            serviceUuid: [notifyUuid, writeUuid],
-          },
-          connectionTimeout: const Duration(seconds: 15),
-        )
+      id: id,
+      servicesWithCharacteristicsToDiscover: {
+        serviceUuid: [notifyUuid, writeUuid],
+      },
+      connectionTimeout: const Duration(seconds: 15),
+    )
         .listen((u) async {
       switch (u.connectionState) {
         case DeviceConnectionState.connected:
@@ -354,9 +405,7 @@ class BleScaleService {
     _notifySub?.cancel();
     _notifySub = _ble
         .subscribeToCharacteristic(QualifiedCharacteristic(
-            serviceId: serviceUuid,
-            characteristicId: notifyUuid,
-            deviceId: id))
+            serviceId: serviceUuid, characteristicId: notifyUuid, deviceId: id))
         .listen((bytes) {
       final r = ScaleReading.decode(bytes);
       if (r == null) return;
@@ -398,9 +447,17 @@ class BleScaleService {
     }
     final secs = (2 << _reconnectAttempt.clamp(0, 4)).clamp(2, 30);
     _reconnectAttempt++;
-    _reconnectTimer = Timer(Duration(seconds: secs), () async {
+    final paced = _scanPacer.delayUntilNext(DateTime.now());
+    final delay =
+        paced > Duration(seconds: secs) ? paced : Duration(seconds: secs);
+    if (_scanThrottled) {
+      lastError =
+          'Android is pausing Bluetooth searches after frequent retries. '
+          'Keep the scale on and wait about ${delay.inSeconds + 1} seconds; search will resume automatically.';
+    }
+    _reconnectTimer = Timer(delay, () async {
       await _teardown();
-      if (_wanted) _scan();
+      if (_wanted) await _scan();
     });
   }
 

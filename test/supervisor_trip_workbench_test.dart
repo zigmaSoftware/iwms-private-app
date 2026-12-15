@@ -280,7 +280,7 @@ void main() {
     await refreshing;
     await showTrips(tester, bloc);
     expect(find.text('Active · 0'), findsOneWidget);
-    expect(find.text('All today’s trips completed.'), findsOneWidget);
+    expect(find.text('All today’s trips completed'), findsOneWidget);
     expect(find.text('View today’s history'), findsOneWidget);
     expect(find.text('Track vehicle'), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -301,7 +301,7 @@ void main() {
     await tester.pump();
     await refreshing;
     await showTrips(tester, bloc);
-    expect(find.text('All today’s trips completed.'), findsNothing);
+    expect(find.text('All today’s trips completed'), findsNothing);
     expect(
         find.textContaining('Decisions may still be pending.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
@@ -326,7 +326,8 @@ void main() {
     await tester.drag(find.byType(ListView).first, const Offset(0, -320));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('From earlier days'), findsOneWidget);
+    expect(find.textContaining('From earlier days', findRichText: true),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     // See the note above — bloc.close() is skipped here too.
   });
@@ -429,13 +430,20 @@ void main() {
     ));
     // One breakdown + 12 customers waiting = 13, led by the critical one.
     expect(find.text('Vehicle breakdown · +12 more'), findsOneWidget);
-    expect(find.text('13 alerts'), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    try {
+      expect(find.bySemanticsLabel(RegExp(r'^13 alerts,')), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
     expect(find.textContaining('home now'), findsNothing);
 
-    await tester.tap(find.text('13 alerts'));
+    await tester.tap(find.text('Review'));
     await tester.pumpAndSettle();
-    expect(find.text('Needs your action · 1'), findsOneWidget);
-    expect(find.text('For your info · 12'), findsOneWidget);
+    expect(find.textContaining('Needs your action', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('For your info', findRichText: true),
+        findsOneWidget);
     expect(find.text('Customers waiting (12)'), findsOneWidget);
     expect(find.text('Customer 0'), findsNothing);
     await tester.tap(find.text('Customers waiting (12)'));
@@ -468,7 +476,7 @@ void main() {
         body: SupervisorPlanCard(plan: plan, onAssign: () {}),
       ),
     ));
-    expect(find.text('Team:'), findsOneWidget);
+    expect(find.text('UP16KT1912'), findsOneWidget);
     expect(find.textContaining('Suggested'), findsNothing);
     expect(find.textContaining('ASHI\u2011CHRE\u201101'), findsOneWidget);
     // Four members: two faces, then "+2".
@@ -544,12 +552,11 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('In progress'), findsOneWidget);
+    expect(find.text('Running'), findsOneWidget);
     expect(find.text('Cancelled'), findsNothing);
   });
 
-  testWidgets('a completed trip collapses to one summary row',
-      (tester) async {
+  testWidgets('a completed trip collapses to one summary row', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SupervisorAssignmentCard(

@@ -11,6 +11,8 @@ import 'package:iwms_private_app/logic/auth/auth_state.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/logic/supervisor_bloc.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_self_store.dart';
+import 'package:iwms_private_app/data/repositories/extra_collection_repository.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_grievance_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_attendance_screen.dart'
     as attendance;
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_home_page.dart';
@@ -35,8 +37,11 @@ class MainSupervisorTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return BlocProvider<SupervisorBloc>(
-      create: (_) => SupervisorBloc(repository: getIt<SupervisorRepository>())
-        ..add(const SupervisorLoadRequested()),
+      create: (_) => SupervisorBloc(
+        repository: getIt<SupervisorRepository>(),
+        canView: (screen) =>
+            context.canDo('schedule-operations', screen, action: 'view'),
+      )..add(const SupervisorLoadRequested()),
       child: _SupervisorShell(initialTab: initialTab),
     );
   }
@@ -54,6 +59,61 @@ class _SupervisorShell extends StatefulWidget {
 class _SupervisorShellState extends State<_SupervisorShell>
     with WidgetsBindingObserver {
   Timer? _refreshTimer;
+  int _extraPending = 0;
+  int _grievancePending = 0;
+  bool _pendingCountLoading = false;
+
+  void _onInboxCountChanged(InboxKind kind, int count) {
+    if (!mounted) return;
+    if (kind == InboxKind.extra && _extraPending != count) {
+      setState(() => _extraPending = count);
+    } else if (kind == InboxKind.grievance && _grievancePending != count) {
+      setState(() => _grievancePending = count);
+    }
+  }
+
+  Future<void> _refreshPendingCounts() async {
+    if (!mounted ||
+        _pendingCountLoading ||
+        _activeTab == SupervisorNavTab.inbox) {
+      return;
+    }
+    _pendingCountLoading = true;
+    final canViewExtras = context.canDo(
+        'schedule-operations', 'extra-collection-requests',
+        action: 'view');
+    final canViewGrievances =
+        context.canDo('complaint-ticket', 'tickets', action: 'view');
+    try {
+      if (canViewExtras) {
+        final requests =
+            await ExtraCollectionRepository().fetchRequests(status: 'Pending');
+        _onInboxCountChanged(InboxKind.extra, requests.length);
+      } else {
+        _onInboxCountChanged(InboxKind.extra, 0);
+      }
+    } catch (_) {
+      // Preserve the last known count until the next refresh.
+    }
+    try {
+      if (canViewGrievances) {
+        final tickets = await SupervisorGrievanceRepository().fetchTickets();
+        const closed = {'RESOLVED', 'CLOSED', 'CANCELLED', 'REJECTED', 'DRAFT'};
+        _onInboxCountChanged(
+            InboxKind.grievance,
+            tickets
+                .where(
+                    (t) => !closed.contains((t.statusCode ?? '').toUpperCase()))
+                .length);
+      } else {
+        _onInboxCountChanged(InboxKind.grievance, 0);
+      }
+    } catch (_) {
+      // Preserve the last known count until the next refresh.
+    } finally {
+      _pendingCountLoading = false;
+    }
+  }
 
   @override
   void initState() {
@@ -62,12 +122,15 @@ class _SupervisorShellState extends State<_SupervisorShell>
     // Own punch status drives the top-bar duty chip and the Me tab's dot,
     // whichever tab the shell opens on.
     SupervisorSelfStore.instance.refreshTodayQuietly(_identityEmpId());
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _refreshPendingCounts());
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
           (ModalRoute.of(context)?.isCurrent ?? false) &&
           _refreshes(_activeTab)) {
         context.read<SupervisorBloc>().add(const SupervisorRefreshRequested());
+        _refreshPendingCounts();
       }
     });
   }
@@ -77,6 +140,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
     if (state == AppLifecycleState.resumed) {
       context.read<SupervisorBloc>().add(const SupervisorRefreshRequested());
       SupervisorSelfStore.instance.refreshTodayQuietly(_identityEmpId());
+      _refreshPendingCounts();
     }
   }
 
@@ -119,6 +183,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
     if (_refreshes(tab)) {
       context.read<SupervisorBloc>().add(const SupervisorRefreshRequested());
     }
+    if (tab != SupervisorNavTab.inbox) _refreshPendingCounts();
   }
 
   void _logout() {
@@ -134,7 +199,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
           value: bloc,
           child: Scaffold(
             backgroundColor: SupervisorTheme.background,
-            appBar: const SAppBar(title: 'Crew on duty'),
+            appBar: SAppBar.adaptive(context, title: 'Crew on duty'),
             body: const attendance.SupervisorAttendanceScreen(),
           ),
         ),
@@ -249,14 +314,15 @@ class _SupervisorShellState extends State<_SupervisorShell>
           icon: Icons.local_shipping_outlined,
           selectedIcon: Icons.local_shipping_rounded,
           label: label,
-          badgeCount: state.activeTrips.length,
         );
       case SupervisorNavTab.inbox:
         return SupervisorNavItem(
           icon: Icons.inbox_outlined,
           selectedIcon: Icons.inbox_rounded,
           label: label,
-          badgeCount: SupervisorInboxCounts.of(state).total,
+          badgeCount: SupervisorInboxCounts.of(state,
+                  extras: _extraPending, grievances: _grievancePending)
+              .total,
         );
       case SupervisorNavTab.me:
         // Red dot only once today's status is known and shows no punch-in.
@@ -282,6 +348,8 @@ class _SupervisorShellState extends State<_SupervisorShell>
     switch (_activeTab) {
       case SupervisorNavTab.dashboard:
         return SupervisorHomePage(
+          attendanceAllowed:
+              context.canSeeScreen(AppScreens.supervisorAttendance),
           name: name,
           empId: empId,
           onLogout: _logout,
@@ -293,7 +361,7 @@ class _SupervisorShellState extends State<_SupervisorShell>
       case SupervisorNavTab.trips:
         return const SupervisorTripsScreen();
       case SupervisorNavTab.inbox:
-        return const SupervisorInboxScreen();
+        return SupervisorInboxScreen(onCountChanged: _onInboxCountChanged);
       case SupervisorNavTab.me:
         return SupervisorMeScreen(
           name: name,

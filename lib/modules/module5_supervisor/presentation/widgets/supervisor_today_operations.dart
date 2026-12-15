@@ -145,7 +145,7 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
       return const Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SSectionHeader(title: "Today's routes"),
+          SSectionHeader(title: "Trips today"),
           SCard(child: SLoading(padding: EdgeInsets.all(24))),
         ],
       );
@@ -154,9 +154,9 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SSectionHeader(title: "Today's routes"),
+          const SSectionHeader(title: "Trips today"),
           SBanner(
-            title: 'Today\'s routes unavailable',
+            title: 'Trips could not be loaded',
             message: _error!,
             tone: SupervisorTone.problem,
             icon: Icons.cloud_off_outlined,
@@ -170,13 +170,11 @@ class _SupervisorTodayOperationsState extends State<SupervisorTodayOperations> {
       return const Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SSectionHeader(title: "Today's routes"),
-          SCard(
-            child: SEmpty(
-              icon: Icons.event_busy_outlined,
-              title: 'No Trip Plans under your supervision',
-              message: 'Approved Trip Plans assigned to you will appear here.',
-            ),
+          SSectionHeader(title: "Trips today"),
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Text('No trip plans assigned to you.',
+                style: SupervisorText.caption),
           ),
         ],
       );

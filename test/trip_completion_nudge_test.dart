@@ -16,6 +16,7 @@ OperatorTripToday _trip({
   required int resolved,
   required int collected,
   int postponed = 0,
+  List<Map<String, dynamic>> transferredStops = const [],
   String status = 'In Progress',
 }) {
   return OperatorTripToday(
@@ -33,45 +34,72 @@ OperatorTripToday _trip({
     ),
     collectionPoints: const [],
     householdCollections: const [],
+    transferredStops: transferredStops,
   );
 }
 
 void main() {
   group('isFullyResolved', () {
     test('false while any stop is still Pending', () {
-      expect(isFullyResolved(_trip(total: 5, resolved: 4, collected: 4)), isFalse);
+      expect(
+          isFullyResolved(_trip(total: 5, resolved: 4, collected: 4)), isFalse);
     });
 
     test('true once every stop is acted on, even with zero collected', () {
       // Mirrors the backend's `resolved` definition: is_collected OR status
       // != Pending — so Collect Later / Not Available count as resolved.
-      expect(isFullyResolved(_trip(total: 3, resolved: 3, collected: 0)), isTrue);
+      expect(
+          isFullyResolved(_trip(total: 3, resolved: 3, collected: 0)), isTrue);
     });
 
     test('true when every stop is strictly collected', () {
-      expect(isFullyResolved(_trip(total: 3, resolved: 3, collected: 3)), isTrue);
+      expect(
+          isFullyResolved(_trip(total: 3, resolved: 3, collected: 3)), isTrue);
     });
 
     test('false for a trip with no stops at all', () {
-      expect(isFullyResolved(_trip(total: 0, resolved: 0, collected: 0)), isFalse);
+      expect(
+          isFullyResolved(_trip(total: 0, resolved: 0, collected: 0)), isFalse);
+    });
+
+    test('true when every stop was transferred to another trip', () {
+      expect(
+          isFullyResolved(_trip(
+              total: 0,
+              resolved: 0,
+              collected: 0,
+              transferredStops: const [
+                {'name': 'Market bin'}
+              ])),
+          isTrue);
     });
 
     test('stays accurate for a trip with more stops than one page', () {
       // 48 stops (more than STOPS_PAGE_SIZE=20 on the backend) — this must
       // still work correctly even though collectionPoints/householdCollections
       // on this trip would only ever hold the first 20 in the real app.
-      expect(isFullyResolved(_trip(total: 48, resolved: 48, collected: 40)), isTrue);
-      expect(isFullyResolved(_trip(total: 48, resolved: 47, collected: 40)), isFalse);
+      expect(isFullyResolved(_trip(total: 48, resolved: 48, collected: 40)),
+          isTrue);
+      expect(isFullyResolved(_trip(total: 48, resolved: 47, collected: 40)),
+          isFalse);
     });
   });
 
   group('postponedStopCount', () {
-    test('reads progress.postponed directly, not the (possibly partial) stop lists', () {
-      expect(postponedStopCount(_trip(total: 2, resolved: 2, collected: 1, postponed: 1)), 1);
+    test(
+        'reads progress.postponed directly, not the (possibly partial) stop lists',
+        () {
+      expect(
+          postponedStopCount(
+              _trip(total: 2, resolved: 2, collected: 1, postponed: 1)),
+          1);
     });
 
     test('zero when nothing was postponed', () {
-      expect(postponedStopCount(_trip(total: 2, resolved: 2, collected: 2, postponed: 0)), 0);
+      expect(
+          postponedStopCount(
+              _trip(total: 2, resolved: 2, collected: 2, postponed: 0)),
+          0);
     });
 
     test('reflects postponed stops beyond the first loaded page', () {
@@ -80,7 +108,8 @@ void main() {
       // must still report all 5, since it comes from the server, not from
       // whatever pages the app happens to have loaded so far.
       expect(
-        postponedStopCount(_trip(total: 48, resolved: 48, collected: 43, postponed: 5)),
+        postponedStopCount(
+            _trip(total: 48, resolved: 48, collected: 43, postponed: 5)),
         5,
       );
     });

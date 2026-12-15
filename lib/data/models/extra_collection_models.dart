@@ -63,8 +63,7 @@ class ExtraCollectionRequest {
     final stops = j['assigned_stops'];
     return ExtraCollectionRequest(
       uniqueId: apiString(j['unique_id']),
-      assignmentId:
-          apiString(j['assignment_id'] ?? j['assignment_unique_id']),
+      assignmentId: apiString(j['assignment_id'] ?? j['assignment_unique_id']),
       status: apiString(j['status']),
       spareCapacityKg: apiDouble(j['spare_capacity_kg'])?.round(),
       note: apiString(j['note']),
@@ -97,6 +96,9 @@ class ExtraCollectionStop {
     required this.stopType,
     required this.name,
     this.status = '',
+    this.eligible = true,
+    this.unavailableReason = '',
+    this.collectionPointName = '',
     this.distanceKm,
     this.assignmentId = '',
     this.vehicleNo = '',
@@ -112,6 +114,9 @@ class ExtraCollectionStop {
   final String stopType;
   final String name;
   final String status;
+  final bool eligible;
+  final String unavailableReason;
+  final String collectionPointName;
   final double? distanceKm;
   final String assignmentId;
   final String vehicleNo;
@@ -130,15 +135,18 @@ class ExtraCollectionStop {
         stopType: apiString(j['stop_type']),
         name: apiString(j['name']),
         status: apiString(j['status']),
+        eligible: j['eligible'] != false && j['waste_type_match'] != false,
+        unavailableReason: apiString(j['unavailable_reason']),
+        collectionPointName: apiString(j['collection_point_name']),
         distanceKm: apiDouble(j['distance_km']),
         assignmentId: apiString(j['assignment_id']),
         vehicleNo: apiString(j['vehicle_no']),
         tripPlanCode: apiString(j['trip_plan_code']),
         crew: apiString(j['crew']),
-        wasteTypeMatch:
-            j['waste_type_match'] is bool ? j['waste_type_match'] as bool : null,
-        wasteTypeName:
-            apiString(j['waste_type_name'] ?? j['waste_type']),
+        wasteTypeMatch: j['waste_type_match'] is bool
+            ? j['waste_type_match'] as bool
+            : null,
+        wasteTypeName: apiString(j['waste_type_name'] ?? j['waste_type']),
       );
 }
 

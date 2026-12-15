@@ -83,7 +83,8 @@ class _SupervisorRetripRequestsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: const SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Re-trip requests',
         subtitle: 'Drivers asking to finish a route on another trip',
       ),
@@ -119,7 +120,13 @@ class _SupervisorRetripRequestsScreenState
             selected: _status,
             onChanged: (v) => setState(() => _status = v),
             segments: [
-              for (final st in const ['Pending', 'Approved', 'Rejected', 'Expired', ''])
+              for (final st in const [
+                'Pending',
+                'Approved',
+                'Rejected',
+                'Expired',
+                ''
+              ])
                 SSegment(st, st.isEmpty ? 'All' : st, count: _count(st)),
             ],
           ),
@@ -183,7 +190,8 @@ class _RetripCard extends StatelessWidget {
               if (r.vehicleNo.isNotEmpty) SPlateChip(r.vehicleNo),
               SInfoChip(
                   icon: Icons.place_outlined,
-                  label: '${r.pendingTotal} stop${r.pendingTotal == 1 ? '' : 's'} left'),
+                  label:
+                      '${r.pendingTotal} stop${r.pendingTotal == 1 ? '' : 's'} left'),
               if (r.isPending && r.expiryLabel().isNotEmpty)
                 SPill(
                   label: r.expiryLabel(),

@@ -96,14 +96,14 @@ class _SupervisorDelayReviewScreenState
       },
       child: Scaffold(
         backgroundColor: SupervisorTheme.background,
-        appBar: SAppBar(
+        appBar: SAppBar.adaptive(
+          context,
           title: 'Driver delay',
           subtitle: r == null || r.vehicleNo.isEmpty ? null : r.vehicleNo,
         ),
         body: _body(),
-        bottomNavigationBar: r == null || r.isResolved || _error != null
-            ? null
-            : _actionBar(r),
+        bottomNavigationBar:
+            r == null || r.isResolved || _error != null ? null : _actionBar(r),
       ),
     );
   }
@@ -208,8 +208,7 @@ class _SupervisorDelayReviewScreenState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Text(
-                        r.reason.isEmpty ? 'Delay reported' : r.reason,
+                    child: Text(r.reason.isEmpty ? 'Delay reported' : r.reason,
                         style: SupervisorText.title.copyWith(fontSize: 20)),
                   ),
                   const SizedBox(width: 8),

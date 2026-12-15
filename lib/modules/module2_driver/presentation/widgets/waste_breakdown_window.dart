@@ -22,7 +22,10 @@ Future<void> showWasteBreakdownWindow(
   required String title,
   required String subtitle,
   required List<WasteBreakdownRow> rows,
+  String? emptyMessage,
   String? imageUrl,
+  String? beforeImageUrl,
+  String? afterImageUrl,
 }) {
   final total = rows.fold<double>(0, (sum, r) => sum + r.weightKg);
 
@@ -31,100 +34,140 @@ Future<void> showWasteBreakdownWindow(
     builder: (dialogContext) => Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 32),
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 340),
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-        decoration: BoxDecoration(
-          color: CaptainTheme.surface,
-          borderRadius: BorderRadius.circular(22),
-          boxShadow: CaptainTheme.softShadow,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.receipt_long_rounded,
-                    size: 20, color: CaptainTheme.success),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: CaptainTheme.strongText,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: CaptainTheme.mutedText,
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (rows.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text(
-                  'No waste-type breakdown was recorded for this collection.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: CaptainTheme.mutedText,
-                  ),
-                ),
-              )
-            else ...[
-              for (final row in rows) _WasteBreakdownTile(row: row),
-              const Divider(height: 20),
+      child: SingleChildScrollView(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 340),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+          decoration: BoxDecoration(
+            color: CaptainTheme.surface,
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: CaptainTheme.softShadow,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Total',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: CaptainTheme.strongText,
-                    ),
-                  ),
-                  Text(
-                    '${total.toStringAsFixed(2)} kg',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: CaptainTheme.success,
+                  Icon(Icons.receipt_long_rounded,
+                      size: 20, color: CaptainTheme.success),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.strongText,
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-            ],
-            if (imageUrl != null && imageUrl.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              _CollectionPhotoThumbnail(imageUrl: imageUrl),
-              const SizedBox(height: 10),
-            ],
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Close'),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: CaptainTheme.mutedText,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 14),
+              if (rows.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    emptyMessage ??
+                        'No waste-type breakdown was recorded for this collection.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: CaptainTheme.mutedText,
+                    ),
+                  ),
+                )
+              else ...[
+                for (final row in rows) _WasteBreakdownTile(row: row),
+                const Divider(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Total',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.strongText,
+                      ),
+                    ),
+                    Text(
+                      '${total.toStringAsFixed(2)} kg',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.success,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+              ],
+              if ((beforeImageUrl ?? '').isNotEmpty ||
+                  (afterImageUrl ?? '').isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text('Collection photos',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: CaptainTheme.strongText)),
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final photo in [
+                      ('Before', beforeImageUrl),
+                      ('After', afterImageUrl)
+                    ])
+                      Expanded(
+                          child: Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Column(children: [
+                          Text(photo.$1,
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: CaptainTheme.strongText)),
+                          const SizedBox(height: 5),
+                          if ((photo.$2 ?? '').isNotEmpty)
+                            _CollectionPhotoThumbnail(imageUrl: photo.$2!)
+                          else
+                            const SizedBox(
+                                height: 80,
+                                child:
+                                    Center(child: Text('No photo recorded'))),
+                        ]),
+                      )),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ] else if (imageUrl != null && imageUrl.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                _CollectionPhotoThumbnail(imageUrl: imageUrl),
+                const SizedBox(height: 10),
+              ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Close'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ),

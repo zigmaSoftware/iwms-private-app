@@ -6,7 +6,7 @@ import 'pending_record.dart';
 
 class PendingRecordDao {
   static const _dbName = 'offline_queue.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 4;
   static Database? _db;
 
   Future<Database> get database async {
@@ -22,6 +22,8 @@ class PendingRecordDao {
           CREATE TABLE pending_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             screen_id TEXT,
+            assignment_id TEXT,
+            owner_id TEXT,
             customer_id TEXT,
             customer_name TEXT,
             contact_no TEXT,
@@ -38,7 +40,16 @@ class PendingRecordDao {
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion == 1) {
-          await db.execute("ALTER TABLE pending_records ADD COLUMN screen_id TEXT");
+          await db
+              .execute("ALTER TABLE pending_records ADD COLUMN screen_id TEXT");
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+              "ALTER TABLE pending_records ADD COLUMN assignment_id TEXT");
+        }
+        if (oldVersion < 4) {
+          await db
+              .execute("ALTER TABLE pending_records ADD COLUMN owner_id TEXT");
         }
       },
     );
@@ -96,14 +107,15 @@ class PendingRecordDao {
 
   Future<int> deleteByScreen(String screenId) async {
     final db = await database;
-    return db.delete('pending_records', where: 'screen_id=?', whereArgs: [screenId]);
+    return db
+        .delete('pending_records', where: 'screen_id=?', whereArgs: [screenId]);
   }
 
   Future<int> update(PendingRecord record) async {
     final db = await database;
 
     final data = record.toMap()
-      ..remove('id')  // prevent overriding primary key
+      ..remove('id') // prevent overriding primary key
       ..update('unique_id', (v) => v ?? "uid_${record.id}");
 
     final rows = await db.update(
@@ -113,7 +125,8 @@ class PendingRecordDao {
       whereArgs: [record.id],
     );
 
-    debugPrint("🔥 PendingRecord UPDATE → rows affected: $rows | id=${record.id} | uid=${record.uniqueId}");
+    debugPrint(
+        "🔥 PendingRecord UPDATE → rows affected: $rows | id=${record.id} | uid=${record.uniqueId}");
     return rows;
   }
 }

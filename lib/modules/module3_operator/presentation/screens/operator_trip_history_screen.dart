@@ -168,11 +168,9 @@ class _HistoryStats extends StatelessWidget {
       child: Row(
         children: [
           _stat(counts.total, 'TOTAL', Colors.white),
-          Container(
-              width: 1, height: 36, color: Colors.white24),
+          Container(width: 1, height: 36, color: Colors.white24),
           _stat(counts.active, 'IN PROGRESS', const Color(0xFF38BDF8)),
-          Container(
-              width: 1, height: 36, color: Colors.white24),
+          Container(width: 1, height: 36, color: Colors.white24),
           _stat(counts.done, 'COMPLETED', const Color(0xFF34D399)),
         ],
       ),
@@ -356,9 +354,7 @@ class _OperatorTripHistoryDetailScreenState
                   badge: '${detail.collectionPoints.length}',
                 ),
                 const SizedBox(height: 10),
-                ...detail.collectionPoints
-                    .map((cp) => _CpDetailTile(cp: cp))
-                    ,
+                ...detail.collectionPoints.map((cp) => _CpDetailTile(cp: cp)),
                 if (detail.events.isNotEmpty) ...[
                   const SizedBox(height: 18),
                   _SectionHeader(
@@ -582,7 +578,8 @@ class _ProgressStrip extends StatelessWidget {
                     : 'Trip scheduled — not started yet.',
             style: TextStyle(
               fontSize: 12.5,
-              color: p.completed ? OperatorTheme.success : OperatorTheme.mutedText,
+              color:
+                  p.completed ? OperatorTheme.success : OperatorTheme.mutedText,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -693,8 +690,8 @@ class _StaffSection extends StatelessWidget {
             title: 'Crew',
             trailing: staff.isAltActive
                 ? Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFBBF24).withValues(alpha: 0.16),
                       borderRadius: OperatorTheme.chipRadius,
@@ -827,8 +824,7 @@ class _TimingSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _CardTitle(
-              icon: Icons.schedule_rounded, title: 'Timing'),
+          const _CardTitle(icon: Icons.schedule_rounded, title: 'Timing'),
           const SizedBox(height: 10),
           _row('Scheduled', _formatTime(summary.scheduledTime),
               Icons.event_available_outlined),
@@ -837,19 +833,18 @@ class _TimingSection extends StatelessWidget {
               Icons.play_arrow_rounded,
               activeColor: const Color(0xFF0EA5E9)),
           const SizedBox(height: 8),
-          _row('Ended', _formatTime(summary.actualEndTime),
-              Icons.flag_rounded,
+          _row('Ended', _formatTime(summary.actualEndTime), Icons.flag_rounded,
               activeColor: OperatorTheme.success),
         ],
       ),
     );
   }
 
-  Widget _row(String label, String value, IconData icon,
-      {Color? activeColor}) {
+  Widget _row(String label, String value, IconData icon, {Color? activeColor}) {
     final isSet = value != '—';
-    final color =
-        isSet ? (activeColor ?? OperatorTheme.strongText) : OperatorTheme.mutedText;
+    final color = isSet
+        ? (activeColor ?? OperatorTheme.strongText)
+        : OperatorTheme.mutedText;
     return Row(
       children: [
         Icon(icon, size: 16, color: color),
@@ -932,8 +927,8 @@ class _VehicleSection extends StatelessWidget {
               ),
               if (tripPlan != null)
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 5),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: OperatorTheme.surfaceMuted,
                     borderRadius: OperatorTheme.chipRadius,
@@ -1121,6 +1116,11 @@ class _CpDetailTile extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (cp.weightSource == 'weighbridge_allocated') ...[
+                  const SizedBox(height: 6),
+                  const Text('Weight allocated equally from weighbridge',
+                      style: TextStyle(fontSize: 11)),
+                ],
               ],
             ),
           ),
@@ -1179,9 +1179,8 @@ class _EventTimelineTile extends StatelessWidget {
                 Container(
                     width: 2,
                     height: 6,
-                    color: isFirst
-                        ? Colors.transparent
-                        : OperatorTheme.hairline),
+                    color:
+                        isFirst ? Colors.transparent : OperatorTheme.hairline),
                 Container(
                   width: 14,
                   height: 14,
@@ -1200,8 +1199,7 @@ class _EventTimelineTile extends StatelessWidget {
                 Expanded(
                   child: Container(
                     width: 2,
-                    color:
-                        isLast ? Colors.transparent : OperatorTheme.hairline,
+                    color: isLast ? Colors.transparent : OperatorTheme.hairline,
                   ),
                 ),
               ],
@@ -1257,11 +1255,12 @@ class _EventTimelineTile extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      _chip(
-                        '${event.collectedWeightKg.toStringAsFixed(2)} kg',
-                        Icons.scale_rounded,
-                        OperatorTheme.accent,
-                      ),
+                      if (event.collectedWeightKg != null)
+                        _chip(
+                          '${event.collectedWeightKg!.toStringAsFixed(2)} kg${event.weightSource == 'weighbridge_allocated' ? ' · weighbridge share' : ''}',
+                          Icons.scale_rounded,
+                          OperatorTheme.accent,
+                        ),
                       _chip(
                         event.scannedQr,
                         Icons.qr_code_2_rounded,
@@ -1276,7 +1275,8 @@ class _EventTimelineTile extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (event.notes != null && event.notes!.trim().isNotEmpty) ...[
+                  if (event.notes != null &&
+                      event.notes!.trim().isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.all(8),
@@ -1385,8 +1385,7 @@ class _SectionHeader extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? badge;
-  const _SectionHeader(
-      {required this.icon, required this.title, this.badge});
+  const _SectionHeader({required this.icon, required this.title, this.badge});
 
   @override
   Widget build(BuildContext context) {
@@ -1509,8 +1508,18 @@ class _StatusPalette {
 
 String _dateLabel(DateTime d) {
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   return '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]} ${d.year}';
 }

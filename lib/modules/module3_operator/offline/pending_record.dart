@@ -95,10 +95,11 @@
 //   }
 // }
 
-
 class PendingRecord {
   final int? id;
   final String screenId;
+  final String? assignmentId;
+  final String? ownerId;
   final String customerId;
   final String customerName;
   final String contactNo;
@@ -108,12 +109,14 @@ class PendingRecord {
   final double? longitude;
   final String imagePath;
   final bool isUpdate;
-  final String uniqueId;   // 👈 MAKE NON-NULL
+  final String uniqueId; // 👈 MAKE NON-NULL
   final int createdAt;
 
   PendingRecord({
     this.id,
     required this.screenId,
+    this.assignmentId,
+    this.ownerId,
     required this.customerId,
     required this.customerName,
     required this.contactNo,
@@ -126,13 +129,14 @@ class PendingRecord {
     String? uniqueId,
     int? createdAt,
   })  : uniqueId = uniqueId ??
-            "uid_${DateTime.now().millisecondsSinceEpoch}",   // 👈 ALWAYS SET
-        createdAt =
-            createdAt ?? DateTime.now().millisecondsSinceEpoch;
+            "uid_${DateTime.now().millisecondsSinceEpoch}", // 👈 ALWAYS SET
+        createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch;
 
   Map<String, Object?> toMap() => {
         'id': id,
         'screen_id': screenId,
+        'assignment_id': assignmentId,
+        'owner_id': ownerId,
         'customer_id': customerId,
         'customer_name': customerName,
         'contact_no': contactNo,
@@ -142,33 +146,36 @@ class PendingRecord {
         'longitude': longitude,
         'image_path': imagePath,
         'is_update': isUpdate ? 1 : 0,
-        'unique_id': uniqueId,               // 👈 NEVER NULL
+        'unique_id': uniqueId, // 👈 NEVER NULL
         'created_at': createdAt,
       };
 
   static PendingRecord fromMap(Map<String, Object?> m) => PendingRecord(
         id: m['id'] as int?,
         screenId: m['screen_id'] as String,
+        assignmentId: m['assignment_id'] as String?,
+        ownerId: m['owner_id'] as String?,
         customerId: m['customer_id'] as String,
         customerName: m['customer_name'] as String,
         contactNo: m['contact_no'] as String,
         wasteTypeId: m['waste_type_id'] as String,
         weight: m['weight'] as String,
-        latitude: m['latitude'] != null
-            ? (m['latitude'] as num).toDouble()
-            : null,
-        longitude: m['longitude'] != null
-            ? (m['longitude'] as num).toDouble()
-            : null,
+        latitude:
+            m['latitude'] != null ? (m['latitude'] as num).toDouble() : null,
+        longitude:
+            m['longitude'] != null ? (m['longitude'] as num).toDouble() : null,
         imagePath: m['image_path'] as String,
         isUpdate: (m['is_update'] as int? ?? 0) == 1,
-        uniqueId: m['unique_id']?.toString(),   // 👈 auto-corrected in constructor
+        uniqueId:
+            m['unique_id']?.toString(), // 👈 auto-corrected in constructor
         createdAt: m['created_at'] as int,
       );
 
   PendingRecord copyWith({
     int? id,
     String? screenId,
+    String? assignmentId,
+    String? ownerId,
     String? customerId,
     String? customerName,
     String? contactNo,
@@ -184,6 +191,8 @@ class PendingRecord {
     return PendingRecord(
       id: id ?? this.id,
       screenId: screenId ?? this.screenId,
+      assignmentId: assignmentId ?? this.assignmentId,
+      ownerId: ownerId ?? this.ownerId,
       customerId: customerId ?? this.customerId,
       customerName: customerName ?? this.customerName,
       contactNo: contactNo ?? this.contactNo,
@@ -193,7 +202,7 @@ class PendingRecord {
       longitude: longitude ?? this.longitude,
       imagePath: imagePath ?? this.imagePath,
       isUpdate: isUpdate ?? this.isUpdate,
-      uniqueId: uniqueId ?? this.uniqueId,     // 👈 Always preserved
+      uniqueId: uniqueId ?? this.uniqueId, // 👈 Always preserved
       createdAt: createdAt ?? this.createdAt,
     );
   }

@@ -12,6 +12,7 @@ import 'pending_finalize_record.dart';
 import 'pending_finalize_dao.dart';
 
 class OfflineSyncService {
+  static bool _syncInProgress = false;
   final PendingRecordDao recordDao;
   final PendingFinalizeDao finalizeDao;
   final String baseUrl;
@@ -61,25 +62,68 @@ class OfflineSyncService {
   // -------------------------------------------------------------
   // MASTER SYNC HANDLER
   // -------------------------------------------------------------
-  Future<void> syncAll() async {
-    // ---- Step 1: Sync ALL sub-records first ----
-    final subs = await recordDao.getAll();
-    for (final r in subs) {
-      final ok = await _syncSubRecord(r);
+  Future<void> syncAll({bool onlyScoped = false, String? ownerId}) async {
+    if (_syncInProgress) return;
+    _syncInProgress = true;
+    try {
+      final currentOwnerId = ownerId ??
+          (await getIt<AuthRepository>().getAuthenticatedUser())?.emp_id;
+      // ---- Step 1: Sync ALL sub-records first ----
+      final subs = await recordDao.getAll();
+      for (final r in subs) {
+        if (r.ownerId != null && r.ownerId != currentOwnerId) continue;
+        if (onlyScoped && (r.ownerId == null || r.ownerId != currentOwnerId)) {
+          continue;
+        }
+        if (onlyScoped && (r.assignmentId == null || r.assignmentId!.isEmpty)) {
+          continue;
+        }
+        bool ok;
+        try {
+          ok = await _syncSubRecord(r);
+        } catch (_) {
+          ok = false;
+        }
 
-      if (ok && r.id != null) {
-        await recordDao.deleteById(r.id!);
+        if (ok && r.id != null) {
+          await recordDao.deleteById(r.id!);
+          if (r.imagePath.contains('/pending_household_photos/')) {
+            try {
+              await File(r.imagePath).delete();
+            } on FileSystemException {
+              // The server receipt is authoritative if local cleanup fails.
+            }
+          }
+        }
       }
-    }
 
-    // ---- Step 2: After subs are synced, sync finalize ----
-    final finals = await finalizeDao.getAll();
-    for (final f in finals) {
-      final ok = await _syncFinalize(f);
+      // ---- Step 2: After subs are synced, sync finalize ----
+      final finals = await finalizeDao.getAll();
+      for (final f in finals) {
+        if (f.ownerId != null && f.ownerId != currentOwnerId) continue;
+        if (onlyScoped && (f.ownerId == null || f.ownerId != currentOwnerId)) {
+          continue;
+        }
+        if (onlyScoped && (f.assignmentId == null || f.assignmentId!.isEmpty)) {
+          continue;
+        }
+        // A finalize receipt must include every waste type for this visit.
+        // Keep it pending if any sub-record still needs to reach the server.
+        final remainingSubs = await recordDao.getAll();
+        if (remainingSubs.any((r) => r.screenId == f.screenId)) continue;
+        bool ok;
+        try {
+          ok = await _syncFinalize(f);
+        } catch (_) {
+          ok = false;
+        }
 
-      if (ok && f.id != null) {
-        await finalizeDao.deleteById(f.id!);
+        if (ok && f.id != null) {
+          await finalizeDao.deleteById(f.id!);
+        }
       }
+    } finally {
+      _syncInProgress = false;
     }
   }
 
@@ -100,6 +144,7 @@ class OfflineSyncService {
       ..headers.addAll(await _authHeaders())
       ..fields["screen_unique_id"] = r.screenId
       ..fields["customer_id"] = r.customerId
+      ..fields["assignment_id"] = r.assignmentId ?? ''
       ..fields["waste_type"] = r.wasteTypeId
       ..fields["weight"] = r.weight;
 
@@ -164,6 +209,7 @@ class OfflineSyncService {
       ..headers.addAll(await _authHeaders())
       ..fields["screen_unique_id"] = r.screenId
       ..fields["customer_id"] = r.customerId
+      ..fields["assignment_id"] = r.assignmentId ?? ''
       ..fields["entry_type"] = r.entryType
       ..fields["total_waste_collected"] = r.totalWeight.toString();
 

@@ -13,10 +13,12 @@ class SupervisorSubstituteStaffSheet extends StatefulWidget {
 
   final String assignmentId;
 
-  static Future<bool?> show(BuildContext context, {required String assignmentId}) {
+  static Future<bool?> show(BuildContext context,
+      {required String assignmentId}) {
     return SSheet.show<bool>(
       context,
-      builder: (_) => SupervisorSubstituteStaffSheet(assignmentId: assignmentId),
+      builder: (_) =>
+          SupervisorSubstituteStaffSheet(assignmentId: assignmentId),
     );
   }
 
@@ -161,8 +163,7 @@ class _SupervisorSubstituteStaffSheetState
             ),
           ),
         if (shown.isEmpty)
-          const SEmpty(
-              icon: Icons.search_off_rounded, title: 'No teams match'),
+          const SEmpty(icon: Icons.search_off_rounded, title: 'No teams match'),
         if (_applyError != null) ...[
           const SizedBox(height: 6),
           SBanner(message: _applyError!, tone: SupervisorTone.problem),
@@ -193,8 +194,6 @@ class _TeamOption extends StatelessWidget {
             Text('$role ', style: SupervisorText.caption),
             Expanded(
               child: Text(name.isEmpty ? 'Not set' : name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.label),
             ),
           ]),
@@ -211,7 +210,8 @@ class _TeamOption extends StatelessWidget {
             selected
                 ? Icons.radio_button_checked_rounded
                 : Icons.radio_button_unchecked_rounded,
-            color: selected ? SupervisorTheme.accent : SupervisorTheme.mutedText,
+            color:
+                selected ? SupervisorTheme.accent : SupervisorTheme.mutedText,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -221,8 +221,6 @@ class _TeamOption extends StatelessWidget {
                 Row(children: [
                   Expanded(
                     child: Text(team.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: SupervisorText.label.copyWith(
                             fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
@@ -230,11 +228,13 @@ class _TeamOption extends StatelessWidget {
                     SStatusPill(team.approvalStatus),
                 ]),
                 person(Icons.drive_eta_rounded, 'Driver', team.driverName),
-                person(Icons.engineering_rounded, 'Operator', team.operatorName),
+                person(
+                    Icons.engineering_rounded, 'Operator', team.operatorName),
                 if (team.extraCount > 0)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text('+${team.extraCount} extra operator'
+                    child: Text(
+                        '+${team.extraCount} extra operator'
                         '${team.extraCount == 1 ? '' : 's'}',
                         style: SupervisorText.caption),
                   ),

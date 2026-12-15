@@ -118,8 +118,6 @@ class _AssignmentPickerCard extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   a.areaName.isEmpty ? a.tripCode : a.areaName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.heading.copyWith(fontSize: 17),
                 ),
                 Text(
@@ -136,10 +134,7 @@ class _AssignmentPickerCard extends StatelessWidget {
                           size: 18, color: SupervisorTheme.mutedText),
                       const SizedBox(width: 4),
                       Expanded(
-                        child: Text(crew,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: SupervisorText.label),
+                        child: Text(crew, style: SupervisorText.label),
                       ),
                     ],
                   ),

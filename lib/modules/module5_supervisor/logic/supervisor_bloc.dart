@@ -145,9 +145,11 @@ class SupervisorBloc extends Bloc<SupervisorEvent, SupervisorState> {
   final TripRetripRepository _retripRepo;
   final VehicleBreakdownRepository _breakdownRepo;
   Future<void>? _inFlight;
+  final bool Function(String screen)? canView;
 
   SupervisorBloc({
     required SupervisorRepository repository,
+    this.canView,
     TripRetripRepository? retripRepository,
     VehicleBreakdownRepository? breakdownRepository,
   })  : _repo = repository,
@@ -192,15 +194,19 @@ class SupervisorBloc extends Bloc<SupervisorEvent, SupervisorState> {
       await Future.wait([
         () async {
           try {
-            retrips = await _retripRepo.fetchRequests(status: 'Pending');
+            retrips = canView?.call('retrip-requests') == false
+                ? []
+                : await _retripRepo.fetchRequests(status: 'Pending');
           } catch (_) {
             failures.add('Re-Trip requests');
           }
         }(),
         () async {
           try {
-            breakdowns = await _breakdownRepo.fetchBreakdowns(
-                approvalStatus: 'PENDING', mine: true);
+            breakdowns = canView?.call('vehicle-breakdowns') == false
+                ? []
+                : await _breakdownRepo.fetchBreakdowns(
+                    approvalStatus: 'PENDING', mine: true);
           } catch (_) {
             failures.add('breakdown reports');
           }

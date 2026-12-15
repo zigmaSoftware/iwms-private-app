@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:iwms_private_app/core/api_config.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_self_store.dart';
 import 'package:iwms_private_app/core/di.dart';
 import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/repositories/auth_repository.dart';
@@ -32,10 +33,12 @@ class SupervisorFaceRegisterScreen extends StatefulWidget {
     super.key,
     required this.employeeId,
     required this.employeeName,
+    this.replaceExisting = false,
   });
 
   final String employeeId;
   final String employeeName;
+  final bool replaceExisting;
 
   @override
   State<SupervisorFaceRegisterScreen> createState() =>
@@ -220,15 +223,30 @@ class _SupervisorFaceRegisterScreenState
       final token = await _authToken();
       if (token != null) request.headers['Authorization'] = 'Bearer $token';
 
+      if (widget.replaceExisting) request.fields['replace'] = 'true';
       request.fields['emp_id'] = widget.employeeId;
       request.fields['name'] = widget.employeeName;
       request.files
           .add(await http.MultipartFile.fromPath('source_image', image.path));
 
-      final response = await request.send();
-      final body = await response.stream.bytesToString();
+      final response =
+          await request.send().timeout(const Duration(seconds: 45));
+      final body = await response.stream
+          .bytesToString()
+          .timeout(const Duration(seconds: 45));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
+        final result = json.decode(body);
+        if (widget.replaceExisting &&
+            (result is! Map || result['updated'] != true)) {
+          _snack(
+              'The server kept your existing face. Face updates require the updated attendance backend.');
+          return;
+        }
+        if (result is Map && result['image'] is String) {
+          SupervisorSelfStore.instance
+              .acceptRegistration(widget.employeeId, result['image'] as String);
+        }
         final message = _message(body) ?? 'Face registered successfully';
         _snack(message, ok: true);
         if (mounted) Navigator.of(context).pop(true);
@@ -334,7 +352,11 @@ class _SupervisorFaceRegisterScreenState
                     ),
                     Expanded(
                       child: Text(
-                        captured == null ? 'Register your face' : 'Check your photo',
+                        captured == null
+                            ? (widget.replaceExisting
+                                ? 'Update your face'
+                                : 'Register your face')
+                            : 'Check your photo',
                         textAlign: TextAlign.center,
                         style: SupervisorText.heading
                             .copyWith(color: Colors.white),
@@ -458,7 +480,8 @@ class _OvalGuide extends CustomPainter {
       ..fillType = PathFillType.evenOdd
       ..addRect(Offset.zero & size)
       ..addOval(oval);
-    canvas.drawPath(shade, Paint()..color = Colors.black.withValues(alpha: 0.45));
+    canvas.drawPath(
+        shade, Paint()..color = Colors.black.withValues(alpha: 0.45));
     canvas.drawOval(
       oval,
       Paint()

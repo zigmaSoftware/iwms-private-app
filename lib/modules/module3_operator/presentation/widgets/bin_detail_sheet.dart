@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
 import 'package:iwms_private_app/data/repositories/operator_trip_repository.dart';
 import 'package:iwms_private_app/modules/module3_operator/presentation/theme/operator_theme.dart';
+import 'package:iwms_private_app/modules/module3_operator/services/generateunique_id.dart';
 
 /// Modal sheet for confirming a bin collection.
 ///
@@ -21,6 +22,7 @@ class BinDetailSheet extends StatefulWidget {
 }
 
 class _BinDetailSheetState extends State<BinDetailSheet> {
+  final String _submissionId = UniqueIdService.generateScreenUniqueId();
   final TextEditingController _weightCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
   bool _submitting = false;
@@ -58,6 +60,7 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
     try {
       final result = await _repo.scanBin(
         binQr: widget.validation.bin.scanValue,
+        clientSubmissionId: _submissionId,
         weightKg: weight,
         latitude: location?.latitude,
         longitude: location?.longitude,
@@ -120,6 +123,7 @@ class _BinDetailSheetState extends State<BinDetailSheet> {
     try {
       final result = await _repo.scanBin(
         binQr: widget.validation.bin.scanValue,
+        clientSubmissionId: _submissionId,
         action: action,
         latitude: location?.latitude,
         longitude: location?.longitude,

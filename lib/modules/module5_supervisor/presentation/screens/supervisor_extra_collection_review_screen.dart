@@ -46,9 +46,20 @@ class _SupervisorExtraCollectionReviewScreenState
   ExtraCollectionNearby? _nearby;
   bool _loadingStops = true;
   String? _stopsError;
+  String? _targetError;
   double? _radius;
   final Set<String> _selected = {};
   bool _busy = false;
+  bool _manual = false;
+  bool _showUnavailable = false;
+  String _area = '', _ward = '', _query = '';
+  int _page = 1, _loadVersion = 0;
+  bool _hasNext = false;
+  List<Map<String, dynamic>> _areas = [], _wards = [];
+  final _search = TextEditingController();
+  Timer? _searchDebounce;
+  final Map<String, ExtraCollectionStop> _selectedDetails = {};
+
   Timer? _tick;
 
   @override
@@ -64,6 +75,8 @@ class _SupervisorExtraCollectionReviewScreenState
   @override
   void dispose() {
     _tick?.cancel();
+    _searchDebounce?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
@@ -76,30 +89,64 @@ class _SupervisorExtraCollectionReviewScreenState
       if (r.isPending) await _loadStops();
     } catch (e) {
       if (mounted) {
-        setState(() =>
-            _error = friendlyError(e, fallback: 'Could not load this request.'));
+        setState(() => _error =
+            friendlyError(e, fallback: 'Could not load this request.'));
       }
     }
   }
 
   Future<void> _loadStops() async {
+    final version = ++_loadVersion;
     setState(() {
       _loadingStops = true;
       _stopsError = null;
     });
     try {
-      final n = await _repo.fetchNearbyStops(widget.requestId, radiusKm: _radius);
-      if (!mounted) return;
+      ExtraCollectionNearby n;
+      Map<String, dynamic>? manualResult;
+      if (_manual) {
+        manualResult = await _repo.fetchManualStops(widget.requestId,
+            area: _area,
+            ward: _ward,
+            search: _query,
+            page: _page,
+            showUnavailable: _showUnavailable);
+        n = ExtraCollectionNearby.fromJson(manualResult);
+      } else {
+        n = await _repo.fetchNearbyStops(widget.requestId, radiusKm: _radius);
+      }
+      if (!mounted || version != _loadVersion) return;
       setState(() {
         _nearby = n;
         _radius ??= n.radiusKm;
         _loadingStops = false;
-        _selected.removeWhere((id) => !n.stops.any((s) => s.stopId == id));
+        if (manualResult != null) {
+          _areas = (manualResult['areas'] as List? ?? [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          _wards = (manualResult['wards'] as List? ?? [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          _hasNext = manualResult['has_next'] == true;
+          _targetError = manualResult['target_error']?.toString();
+          if (_area.isEmpty) {
+            _area = manualResult['selected_area']?.toString() ?? 'all';
+          }
+        } else {
+          _targetError = null;
+        }
+        for (final stop in n.stops) {
+          if (!stop.eligible) {
+            _selected.remove(stop.stopId);
+            _selectedDetails.remove(stop.stopId);
+          }
+        }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion) return;
       setState(() {
-        _stopsError = friendlyError(e, fallback: 'Could not load nearby stops.');
+        _stopsError =
+            friendlyError(e, fallback: 'Could not load nearby stops.');
         _loadingStops = false;
       });
     }
@@ -107,14 +154,20 @@ class _SupervisorExtraCollectionReviewScreenState
 
   Future<void> _assign() async {
     final r = _request;
-    if (r == null || _selected.isEmpty) return;
+    if (r == null ||
+        _selected.isEmpty ||
+        _targetError != null ||
+        r.remaining() == Duration.zero) {
+      return;
+    }
     final n = _selected.length;
     final ok = await SConfirmDialog.show(
       context,
       title: 'Assign $n ${n == 1 ? 'stop' : 'stops'}?',
-      message: 'They move from the other crews\' trips to '
-          '${r.vehicleNo.isEmpty ? 'this crew' : r.vehicleNo}. '
-          'Both crews are notified.',
+      message:
+          '${_selected.length} stops will be assigned to ${r.vehicleNo.isEmpty ? 'this crew' : r.vehicleNo}.\n'
+          '${_selectedDetails.values.map((s) => '${s.collectionPointName} ${s.name}: ${s.assignmentId.isEmpty ? 'new stop' : 'transfer from ${s.vehicleNo.isEmpty ? s.assignmentId : s.vehicleNo}'}').join('\n')}\n'
+          'Affected crews will be notified. Load weight may be unknown.',
       confirmLabel: 'Assign',
     );
     if (!ok || !mounted) return;
@@ -129,7 +182,7 @@ class _SupervisorExtraCollectionReviewScreenState
       setState(() => _busy = false);
       AppFlash.error(
           context, friendlyError(e, fallback: 'Could not assign the stops.'));
-      _loadStops();
+      await _load();
     }
   }
 
@@ -207,7 +260,8 @@ class _SupervisorExtraCollectionReviewScreenState
                   label:
                       'Answer in ${left.inMinutes}:${(left.inSeconds % 60).toString().padLeft(2, '0')}',
                   icon: Icons.timer_outlined,
-                  color: urgent ? SupervisorTheme.danger : SupervisorTheme.warning,
+                  color:
+                      urgent ? SupervisorTheme.danger : SupervisorTheme.warning,
                   soft: urgent
                       ? SupervisorTheme.dangerSoft
                       : SupervisorTheme.warningSoft,
@@ -222,7 +276,9 @@ class _SupervisorExtraCollectionReviewScreenState
           const SizedBox(height: 8),
           if (r.tripPlanCode.isNotEmpty)
             SKeyValueRow(
-                icon: Icons.route_outlined, label: 'Trip', value: r.tripPlanCode),
+                icon: Icons.route_outlined,
+                label: 'Trip',
+                value: r.tripPlanCode),
           if (r.requestedByName.isNotEmpty)
             SKeyValueRow(
                 icon: Icons.person_outline_rounded,
@@ -256,64 +312,220 @@ class _SupervisorExtraCollectionReviewScreenState
   List<Widget> _stops() {
     final n = _nearby;
     final stops = n?.stops ?? const <ExtraCollectionStop>[];
-    final all = stops.isNotEmpty && _selected.length == stops.length;
     return [
+      SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Nearby')),
+            ButtonSegment(value: true, label: Text('Choose manually')),
+          ],
+          selected: {
+            _manual
+          },
+          onSelectionChanged: _busy
+              ? null
+              : (v) {
+                  setState(() {
+                    _manual = v.first;
+                    _page = 1;
+                    _selected.clear();
+                    _selectedDetails.clear();
+                  });
+                  _loadStops();
+                }),
+      const SizedBox(height: 12),
+      if (_manual) ...[
+        DropdownButtonFormField<String>(
+            key: ValueKey('area-$_area'),
+            initialValue: _area,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'PLB / Zone'),
+            items: [
+              const DropdownMenuItem(
+                  value: '', child: Text("Requester's area")),
+              const DropdownMenuItem(
+                  value: 'all', child: Text('All permitted areas')),
+              for (final a in _areas)
+                DropdownMenuItem(
+                    value: a['id'].toString(),
+                    child: Text('${a['kind']} · ${a['name']}'))
+            ],
+            onChanged: _busy
+                ? null
+                : (v) {
+                    setState(() {
+                      _area = v ?? '';
+                      _ward = '';
+                      _page = 1;
+                    });
+                    _loadStops();
+                  }),
+        if (_wards.isNotEmpty)
+          DropdownButtonFormField<String>(
+              key: ValueKey(_area),
+              initialValue: _ward,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Ward'),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('All wards')),
+                for (final w in _wards)
+                  DropdownMenuItem(
+                      value: w['id'].toString(),
+                      child: Text(w['name'].toString()))
+              ],
+              onChanged: _busy
+                  ? null
+                  : (v) {
+                      setState(() {
+                        _ward = v ?? '';
+                        _page = 1;
+                      });
+                      _loadStops();
+                    }),
+        TextField(
+            controller: _search,
+            decoration: const InputDecoration(
+                labelText: 'Search collection point or bin',
+                prefixIcon: Icon(Icons.search)),
+            onChanged: (v) {
+              _searchDebounce?.cancel();
+              _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+                if (mounted) {
+                  setState(() {
+                    _query = v;
+                    _page = 1;
+                  });
+                  _loadStops();
+                }
+              });
+            }),
+        SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Show unavailable bins'),
+            value: _showUnavailable,
+            onChanged: _busy
+                ? null
+                : (v) {
+                    setState(() {
+                      _showUnavailable = v;
+                      _page = 1;
+                    });
+                    _loadStops();
+                  }),
+      ],
       SSectionHeader(
-        title: 'Nearby stops',
+        title: _manual ? 'Collection points' : 'Nearby stops',
         count: stops.length,
-        subtitle: n == null
-            ? null
-            : n.referenceSource.isEmpty
-                ? 'Crew position unknown · not sorted by distance'
-                : 'Waiting on other crews · nearest first',
-        actionLabel: stops.length > 1 ? (all ? 'Clear' : 'Select all') : null,
-        onAction: stops.length > 1
-            ? () => setState(() => all
-                ? _selected.clear()
-                : _selected.addAll(stops.map((s) => s.stopId)))
-            : null,
+        subtitle: _manual
+            ? 'Select bins to add or transfer · weight may be unknown'
+            : n == null
+                ? null
+                : n.referenceSource.isEmpty
+                    ? 'Crew position unknown · not sorted by distance'
+                    : 'Waiting on other crews · nearest first',
+        actionLabel: null,
       ),
-      SFilterChips<double>(
-        selected: _radius ?? 5,
-        onChanged: (v) {
-          setState(() => _radius = v);
-          _loadStops();
-        },
-        segments: [
-          for (final km in _radii) SSegment(km, 'Within ${km.toStringAsFixed(0)} km'),
-        ],
-      ),
+      if (!_manual)
+        SFilterChips<double>(
+          selected: _radius ?? 5,
+          onChanged: (v) {
+            setState(() => _radius = v);
+            _loadStops();
+          },
+          segments: [
+            for (final km in _radii)
+              SSegment(km, 'Within ${km.toStringAsFixed(0)} km'),
+          ],
+        ),
       const SizedBox(height: 10),
       if (_loadingStops)
         const SLoading()
+      else if (_targetError != null)
+        SBanner(tone: SupervisorTone.waiting, message: _targetError!)
       else if (_stopsError != null)
         SCard(child: SEmpty.error(message: _stopsError!, onAction: _loadStops))
       else if (stops.isEmpty)
         SCard(
           child: SEmpty(
             icon: Icons.location_searching_rounded,
-            title: 'No stops waiting nearby',
-            message: (_radius ?? 5) < _radii.last
-                ? 'Try a wider distance, or send the crew for weighment.'
-                : 'Send the crew for weighment.',
+            title: _manual ? 'No matching bins' : 'No stops waiting nearby',
+            message: _manual
+                ? 'Change the area or search, or enable Show unavailable bins to see why.'
+                : (_radius ?? 5) < _radii.last
+                    ? 'Try a wider distance, or send the crew for weighment.'
+                    : 'Send the crew for weighment.',
           ),
         )
+      else if (_manual)
+        for (final name in stops.map((s) => s.collectionPointName).toSet())
+          SCard(
+              child: ExpansionTile(
+                  title: Text(name),
+                  subtitle: Text(
+                      '${stops.where((s) => s.collectionPointName == name).length} bins'),
+                  children: [
+                for (final stop
+                    in stops.where((s) => s.collectionPointName == name))
+                  _selectionRow(stop),
+              ]))
       else
-        for (final s in stops)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _StopRow(
-              stop: s,
-              selected: _selected.contains(s.stopId),
-              onTap: _busy
+        for (final stop in stops) _selectionRow(stop),
+      if (_selected.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('${_selected.length} selected (maximum 50)',
+            style: SupervisorText.label),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          for (final id in _selected)
+            InputChip(
+              label: Text(_selectedDetails[id]?.name ?? 'Stop'),
+              onDeleted: _busy
                   ? null
-                  : () => setState(() => _selected.contains(s.stopId)
-                      ? _selected.remove(s.stopId)
-                      : _selected.add(s.stopId)),
+                  : () => setState(() {
+                        _selected.remove(id);
+                        _selectedDetails.remove(id);
+                      }),
             ),
-          ),
+        ]),
+      ],
+      if (_manual && (_page > 1 || _hasNext))
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          TextButton(
+              onPressed: _page > 1 && !_loadingStops
+                  ? () {
+                      setState(() => _page--);
+                      _loadStops();
+                    }
+                  : null,
+              child: const Text('Previous')),
+          Text('Page $_page'),
+          TextButton(
+              onPressed: _hasNext && !_loadingStops
+                  ? () {
+                      setState(() => _page++);
+                      _loadStops();
+                    }
+                  : null,
+              child: const Text('Next')),
+        ]),
     ];
   }
+
+  Widget _selectionRow(ExtraCollectionStop stop) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: _StopRow(
+            stop: stop,
+            selected: _selected.contains(stop.stopId),
+            onTap: _busy || !stop.eligible
+                ? null
+                : () => setState(() {
+                      if (_selected.remove(stop.stopId)) {
+                        _selectedDetails.remove(stop.stopId);
+                      } else if (_selected.length < 50) {
+                        _selected.add(stop.stopId);
+                        _selectedDetails[stop.stopId] = stop;
+                      }
+                    })),
+      );
 
   Widget _decided(ExtraCollectionRequest r) {
     final (tone, text) = r.isAssigned
@@ -332,8 +544,8 @@ class _SupervisorExtraCollectionReviewScreenState
     return SBanner(
       tone: tone,
       title: r.reviewedByName.isEmpty ? null : 'By ${r.reviewedByName}',
-      message: [text, if (r.reviewRemarks.isNotEmpty) r.reviewRemarks]
-          .join('\n'),
+      message:
+          [text, if (r.reviewRemarks.isNotEmpty) r.reviewRemarks].join('\n'),
     );
   }
 
@@ -363,7 +575,13 @@ class _SupervisorExtraCollectionReviewScreenState
               icon: Icons.add_location_alt_rounded,
               expand: true,
               busy: _busy,
-              onPressed: _busy || n == 0 ? null : _assign,
+              onPressed: _busy ||
+                      _loadingStops ||
+                      _targetError != null ||
+                      _request?.remaining() == Duration.zero ||
+                      n == 0
+                  ? null
+                  : _assign,
             ),
           ),
         ],
@@ -382,7 +600,14 @@ class _StopRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stop;
-    final from = [s.vehicleNo, s.crew].where((v) => v.isNotEmpty).join(' · ');
+    final from = !s.eligible
+        ? s.unavailableReason
+        : s.assignmentId.isEmpty
+            ? 'Unassigned · will be added to this trip'
+            : 'Transfer from ${[
+                s.vehicleNo,
+                s.crew
+              ].where((v) => v.isNotEmpty).join(' · ')}';
     return SCard(
       onTap: onTap,
       padding: const EdgeInsets.fromLTRB(8, 10, 14, 10),
@@ -403,7 +628,7 @@ class _StopRow extends StatelessWidget {
                     style: SupervisorText.label
                         .copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
                 if (from.isNotEmpty)
-                  Text('From $from',
+                  Text(from,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: SupervisorText.caption),

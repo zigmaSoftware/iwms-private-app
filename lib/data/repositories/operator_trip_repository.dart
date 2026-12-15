@@ -245,6 +245,8 @@ class OperatorTripRepository {
 
   Future<BinScanSubmitResult> scanBin({
     required String binQr,
+    String? clientSubmissionId,
+    String? proofVersion,
     double? weightKg,
     String action = 'collect',
     double? latitude,
@@ -260,6 +262,9 @@ class OperatorTripRepository {
         ApiConfig.operatorScanBin,
         data: FormData.fromMap({
           'bin_qr': binQr,
+          if (clientSubmissionId != null)
+            'client_submission_id': clientSubmissionId,
+          if (proofVersion != null) 'proof_version': proofVersion,
           'action': action,
           if (weightKg != null) 'weight_kg': weightKg.toStringAsFixed(2),
           if (latitude != null) 'latitude': latitude.toStringAsFixed(6),

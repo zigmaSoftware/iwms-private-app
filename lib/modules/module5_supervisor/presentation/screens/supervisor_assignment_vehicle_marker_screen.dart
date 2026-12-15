@@ -121,7 +121,8 @@ class _SupervisorAssignmentVehicleMarkerScreenState
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: widget.title,
         actions: [
           IconButton(
@@ -232,8 +233,8 @@ class _SupervisorAssignmentVehicleMarkerScreenState
                                   fontSize: 15, fontWeight: FontWeight.w700)),
                           if (_stale)
                             Text('Position may be out of date',
-                                style: SupervisorText.caption.copyWith(
-                                    color: SupervisorTheme.warning)),
+                                style: SupervisorText.caption
+                                    .copyWith(color: SupervisorTheme.warning)),
                         ],
                       ),
                     ),

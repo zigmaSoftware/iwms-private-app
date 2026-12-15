@@ -20,9 +20,9 @@ class SupervisorTheme {
   static const Color primaryAccent = Color(0xFF1E293B);
   static const Color primarySoft = Color(0xFF334155);
 
-  static const Color accent = Color(0xFF3730A3);
-  static const Color accentDeep = Color(0xFF312E81);
-  static const Color accentSoft = Color(0xFFEEF0FF);
+  static const Color accent = Color(0xFF0F766E);
+  static const Color accentDeep = Color(0xFF115E59);
+  static const Color accentSoft = Color(0xFFE8F4F1);
 
   // ── Canvas & text ────────────────────────────────────────────────────────
   static const Color background = Color(0xFFF4F6F9);
@@ -55,7 +55,7 @@ class SupervisorTheme {
   static const Color plate = Color(0xFFFDE68A);
 
   static const Color gold = warning;
-  static const Color chartFill = Color(0xFF6366F1);
+  static const Color chartFill = Color(0xFF14B8A6);
   static const Color chartFillDeep = accent;
 
   // Legacy aliases (parity with OperatorTheme)

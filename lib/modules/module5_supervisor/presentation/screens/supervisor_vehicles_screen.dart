@@ -84,20 +84,26 @@ class _SupervisorVehiclesScreenState extends State<SupervisorVehiclesScreen> {
   bool _matchesQuery(_VehicleCardData v) {
     final q = _query.trim().toLowerCase();
     if (q.isEmpty) return true;
-    return [v.vehicleNo, v.vehicleType, v.locationText, v.driverName, v.operatorName]
-        .any((s) => s.toLowerCase().contains(q));
+    return [
+      v.vehicleNo,
+      v.vehicleType,
+      v.locationText,
+      v.driverName,
+      v.operatorName
+    ].any((s) => s.toLowerCase().contains(q));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: const SAppBar(title: 'Vehicles'),
+      appBar: SAppBar.adaptive(context, title: 'Vehicles'),
       body: BlocBuilder<SupervisorBloc, SupervisorState>(
         builder: (context, state) {
           if (_loading) return const SLoading();
           if (_error != null) {
-            return Center(child: SEmpty.error(message: _error!, onAction: _load));
+            return Center(
+                child: SEmpty.error(message: _error!, onAction: _load));
           }
           final items = _buildItems(state.assignments);
           final shown = items
@@ -381,8 +387,6 @@ class _VehicleCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     crewName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: SupervisorText.label
                         .copyWith(fontWeight: FontWeight.w600),
                   ),
@@ -501,7 +505,8 @@ class _VehicleCard extends StatelessWidget {
   }) {
     SSheet.show<void>(
       context,
-      builder: (_) => _VehicleWasteSheet(title: title, color: color, stops: stops),
+      builder: (_) =>
+          _VehicleWasteSheet(title: title, color: color, stops: stops),
     );
   }
 }
@@ -536,7 +541,8 @@ class _WeightTile extends StatelessWidget {
                 Container(
                   width: 8,
                   height: 8,
-                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                  decoration:
+                      BoxDecoration(color: color, shape: BoxShape.circle),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -619,24 +625,18 @@ class _VehicleWasteSheet extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(item.stop.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: SupervisorText.label
                         .copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
                 Text(
-                  [item.assignmentName, if (item.tripCode.isNotEmpty) 'Trip ${item.tripCode}']
-                      .where((v) => v.trim().isNotEmpty)
-                      .join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  [
+                    item.assignmentName,
+                    if (item.tripCode.isNotEmpty) 'Trip ${item.tripCode}'
+                  ].where((v) => v.trim().isNotEmpty).join(' · '),
                   style: SupervisorText.caption,
                 ),
                 if (reason.isNotEmpty)
-                  Text(reason,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: SupervisorText.caption),
+                  Text(reason, style: SupervisorText.caption),
               ],
             ),
           ),

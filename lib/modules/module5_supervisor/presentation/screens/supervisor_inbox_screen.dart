@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'package:iwms_private_app/core/permissions/feature_access.dart';
 
 import 'package:flutter/material.dart';
+
+import 'package:iwms_private_app/data/models/extra_collection_models.dart';
+import 'package:iwms_private_app/data/repositories/extra_collection_repository.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_extra_collection_review_screen.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
@@ -19,11 +24,12 @@ import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_assignment_detail_sheet.dart';
 
 /// Kinds of decision the Inbox gathers in one queue.
-enum InboxKind { retrip, breakdown, delay, approval, grievance }
+enum InboxKind { retrip, extra, breakdown, delay, approval, grievance }
 
 extension InboxKindX on InboxKind {
   String get label => switch (this) {
         InboxKind.retrip => 'Re-trips',
+        InboxKind.extra => 'Extra stops',
         InboxKind.breakdown => 'Breakdowns',
         InboxKind.delay => 'Delays',
         InboxKind.approval => 'Approvals',
@@ -32,6 +38,7 @@ extension InboxKindX on InboxKind {
 
   IconData get icon => switch (this) {
         InboxKind.retrip => Icons.replay_rounded,
+        InboxKind.extra => Icons.add_location_alt_outlined,
         InboxKind.breakdown => Icons.car_crash_outlined,
         InboxKind.delay => Icons.schedule_rounded,
         InboxKind.approval => Icons.fact_check_outlined,
@@ -41,7 +48,7 @@ extension InboxKindX on InboxKind {
   SupervisorTone get tone => switch (this) {
         InboxKind.retrip || InboxKind.breakdown => SupervisorTone.problem,
         InboxKind.delay || InboxKind.approval => SupervisorTone.waiting,
-        InboxKind.grievance => SupervisorTone.running,
+        InboxKind.grievance || InboxKind.extra => SupervisorTone.running,
       };
 }
 
@@ -55,21 +62,29 @@ class SupervisorInboxCounts {
     required this.breakdowns,
     required this.delays,
     required this.approvals,
+    this.extras = 0,
+    this.grievances = 0,
   });
 
   final int retrips;
   final int breakdowns;
   final int delays;
   final int approvals;
+  final int extras;
+  final int grievances;
 
-  int get total => retrips + breakdowns + delays + approvals;
+  int get total =>
+      retrips + breakdowns + delays + approvals + extras + grievances;
 
-  factory SupervisorInboxCounts.of(SupervisorState s) =>
+  factory SupervisorInboxCounts.of(SupervisorState s,
+          {int extras = 0, int grievances = 0}) =>
       SupervisorInboxCounts(
         retrips: s.pendingRetripRequests.length,
         breakdowns: s.pendingBreakdowns.length,
         delays: delayAlerts(s).length,
         approvals: s.pendingReview.length,
+        extras: extras,
+        grievances: grievances,
       );
 
   /// Open delay reports across remaining trips, one per report.
@@ -95,7 +110,9 @@ class SupervisorInboxCounts {
 /// Re-trips, Breakdowns, Delays, Approvals and Grievances — each row opening
 /// the existing decision screen. All segments are always visible.
 class SupervisorInboxScreen extends StatefulWidget {
-  const SupervisorInboxScreen({super.key});
+  const SupervisorInboxScreen({super.key, this.onCountChanged});
+
+  final void Function(InboxKind kind, int count)? onCountChanged;
 
   @override
   State<SupervisorInboxScreen> createState() => _SupervisorInboxScreenState();
@@ -103,6 +120,28 @@ class SupervisorInboxScreen extends StatefulWidget {
 
 class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
   final _grievanceRepo = SupervisorGrievanceRepository();
+  final _extraRepo = ExtraCollectionRepository();
+
+  /// Crews with room left asking for stops; a 15-minute window, so polled.
+  List<ExtraCollectionRequest> _extras = const [];
+  String? _extrasError;
+  Timer? _extrasPoll;
+  bool _extrasLoading = true;
+
+  bool _allowed(InboxKind kind) => context.canDo(
+        kind == InboxKind.grievance
+            ? 'complaint-ticket'
+            : 'schedule-operations',
+        switch (kind) {
+          InboxKind.retrip => 'retrip-requests',
+          InboxKind.extra => 'extra-collection-requests',
+          InboxKind.breakdown => 'vehicle-breakdowns',
+          InboxKind.delay => 'trip-delay-reports',
+          InboxKind.approval => 'daily-trip-assignments',
+          InboxKind.grievance => 'tickets',
+        },
+        action: 'view',
+      );
 
   InboxKind? _filter; // null = All
   List<GrievanceTicket> _tickets = const [];
@@ -121,9 +160,68 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
   void initState() {
     super.initState();
     _loadTickets();
+    _loadExtras();
+    _extrasPoll = Timer.periodic(const Duration(seconds: 30), (_) {
+      _loadExtras();
+      _loadTickets();
+    });
+  }
+
+  @override
+  void dispose() {
+    _extrasPoll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadExtras() async {
+    if (!_allowed(InboxKind.extra)) {
+      setState(() {
+        _extras = const [];
+        _extrasError = null;
+        _extrasLoading = false;
+      });
+      widget.onCountChanged?.call(InboxKind.extra, 0);
+      return;
+    }
+    setState(() => _extrasLoading = true);
+    try {
+      final list = await _extraRepo.fetchRequests(status: 'Pending');
+      if (!mounted) return;
+      setState(() {
+        _extras = list
+          ..sort((a, b) => (a.expiresAt ?? DateTime(2100))
+              .compareTo(b.expiresAt ?? DateTime(2100)));
+        _extrasError = null;
+      });
+      widget.onCountChanged?.call(InboxKind.extra, _extras.length);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _extrasError =
+          friendlyError(e, fallback: 'Could not load extra stop requests.'));
+    } finally {
+      if (mounted) setState(() => _extrasLoading = false);
+    }
+  }
+
+  Future<void> _openExtra(ExtraCollectionRequest r) async {
+    final decided = await SupervisorExtraCollectionReviewScreen.push(
+        context, r.uniqueId,
+        initial: r);
+    if (!mounted) return;
+    await _loadExtras();
+    if (decided == true) _refreshBloc();
   }
 
   Future<void> _loadTickets() async {
+    if (!_allowed(InboxKind.grievance)) {
+      setState(() {
+        _tickets = const [];
+        _ticketsError = null;
+        _ticketsLoading = false;
+      });
+      widget.onCountChanged?.call(InboxKind.grievance, 0);
+      return;
+    }
     setState(() {
       _ticketsLoading = true;
       _ticketsError = null;
@@ -131,8 +229,8 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
     try {
       final list = await _grievanceRepo.fetchTickets();
       _tickets = list
-          .where((t) => !_closedTicketCodes
-              .contains((t.statusCode ?? '').toUpperCase()))
+          .where((t) =>
+              !_closedTicketCodes.contains((t.statusCode ?? '').toUpperCase()))
           .toList()
         ..sort((a, b) {
           if (a.isEscalated != b.isEscalated) return a.isEscalated ? -1 : 1;
@@ -143,18 +241,24 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
     } catch (e) {
       _ticketsError = friendlyError(e, fallback: 'Could not load grievances.');
     }
-    if (mounted) setState(() => _ticketsLoading = false);
+    if (mounted) {
+      setState(() => _ticketsLoading = false);
+      if (_ticketsError == null) {
+        widget.onCountChanged?.call(InboxKind.grievance, _tickets.length);
+      }
+    }
   }
 
   Future<void> _refresh() async {
     final bloc = context.read<SupervisorBloc>();
     await Future.wait([
       _loadTickets(),
+      _loadExtras(),
       () async {
         final done = Completer<void>();
         bloc.add(SupervisorRefreshRequested(completer: done));
-        await done.future.timeout(const Duration(seconds: 20),
-            onTimeout: () {});
+        await done.future
+            .timeout(const Duration(seconds: 20), onTimeout: () {});
       }(),
     ]);
   }
@@ -188,9 +292,10 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
     if (mounted) _refreshBloc();
   }
 
-  Future<void> _openGrievances() async {
+  Future<void> _openGrievances([GrievanceTicket? ticket]) async {
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => const SupervisorGrievanceScreen(),
+      builder: (_) =>
+          SupervisorGrievanceScreen(initialTicketId: ticket?.uniqueId),
     ));
     if (mounted) _loadTickets();
   }
@@ -230,14 +335,28 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
         onTap: () => _openRetrip(r),
       ));
     }
+    for (final r in _extras) {
+      final left = r.remaining();
+      out.add(_InboxEntry(
+        kind: InboxKind.extra,
+        title: 'Extra stops · ${_orDash(r.vehicleNo)}',
+        context: [
+          'All stops done',
+          if (r.spareCapacityKg != null) '${r.spareCapacityKg} kg room',
+          if (r.note.trim().isNotEmpty) r.note.trim(),
+        ].join(' · '),
+        meta: left == null ? null : '${left.inMinutes}m left',
+        status: 'Pending',
+        onTap: () => _openExtra(r),
+      ));
+    }
     for (final b in s.pendingBreakdowns) {
       out.add(_InboxEntry(
         kind: InboxKind.breakdown,
         title: 'Breakdown · ${_orDash(b.breakdownVehicleNo)}',
         context: [
           if (b.breakdownReason.trim().isNotEmpty) b.breakdownReason.trim(),
-          if (b.breakdownLocation.trim().isNotEmpty)
-            b.breakdownLocation.trim(),
+          if (b.breakdownLocation.trim().isNotEmpty) b.breakdownLocation.trim(),
         ].join(' · '),
         meta: _clock(b.breakdownTime),
         status: 'Pending',
@@ -281,20 +400,41 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
         ].join(' · '),
         meta: _age(t.createdAt),
         status: t.isEscalated ? 'Escalated' : (t.statusName ?? t.statusCode),
-        onTap: _openGrievances,
+        onTap: () => _openGrievances(t),
       ));
     }
+    // Show time-sensitive field decisions first. Keep source order inside
+    // each priority (extra stops are already ordered by expiry).
+    int priority(_InboxEntry entry) => switch (entry.kind) {
+          InboxKind.breakdown => 0,
+          InboxKind.extra => 1,
+          InboxKind.grievance when entry.status == 'Escalated' => 2,
+          InboxKind.retrip => 3,
+          InboxKind.delay => 4,
+          InboxKind.approval => 5,
+          InboxKind.grievance => 6,
+        };
+    final originalOrder = {for (var i = 0; i < out.length; i++) out[i]: i};
+    out.sort((a, b) {
+      final byPriority = priority(a).compareTo(priority(b));
+      return byPriority != 0
+          ? byPriority
+          : originalOrder[a]!.compareTo(originalOrder[b]!);
+    });
     return out;
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return ColoredBox(
       color: SupervisorTheme.background,
       child: BlocBuilder<SupervisorBloc, SupervisorState>(
         builder: (context, state) {
-          final all = _entries(state);
+          final all = _entries(state).where((e) => _allowed(e.kind)).toList();
+          final incomplete = state.status == SupervisorStatus.failure ||
+              state.attentionError != null ||
+              _extrasError != null ||
+              _ticketsError != null;
           int count(InboxKind k) => all.where((e) => e.kind == k).length;
           final shown = _filter == null
               ? all
@@ -306,12 +446,14 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.fromLTRB(
-                  16, 12, 16, kSupervisorNavBarHeight + bottom + 24),
+                  16, 12, 16, supervisorScrollBottomInset(context)),
               children: [
                 _Header(
                   total: all.length,
+                  incomplete: incomplete,
                   updatedAt: state.updatedAt,
-                  refreshing: state.refreshing,
+                  refreshing:
+                      state.refreshing || _ticketsLoading || _extrasLoading,
                   onRefresh: _refresh,
                 ),
                 const SizedBox(height: 12),
@@ -321,7 +463,7 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
                   onChanged: (v) => setState(() => _filter = v),
                   segments: [
                     SSegment<InboxKind?>(null, 'All', count: all.length),
-                    for (final k in InboxKind.values)
+                    for (final k in InboxKind.values.where(_allowed))
                       SSegment<InboxKind?>(k, k.label, count: count(k)),
                   ],
                 ),
@@ -336,10 +478,22 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
                     onAction: _refreshBloc,
                   ),
                 ],
+                if (_extrasError != null &&
+                    (_filter == null || _filter == InboxKind.extra)) ...[
+                  const SizedBox(height: 12),
+                  SBanner(
+                    title: 'Extra stops could not be loaded',
+                    message: _extrasError!,
+                    tone: SupervisorTone.problem,
+                    actionLabel: 'Retry',
+                    onAction: _loadExtras,
+                  ),
+                ],
                 if (_ticketsError != null &&
                     (_filter == null || _filter == InboxKind.grievance)) ...[
                   const SizedBox(height: 12),
                   SBanner(
+                    title: 'Grievances could not be loaded',
                     message: _ticketsError!,
                     tone: SupervisorTone.problem,
                     actionLabel: 'Retry',
@@ -373,8 +527,31 @@ class _SupervisorInboxScreenState extends State<SupervisorInboxScreen> {
   Widget _empty(SupervisorState state) {
     final loadingTickets =
         _ticketsLoading && (_filter == null || _filter == InboxKind.grievance);
-    if (loadingTickets && _filter == InboxKind.grievance) {
+    if (loadingTickets ||
+        state.refreshing ||
+        (_extrasLoading && (_filter == null || _filter == InboxKind.extra))) {
       return const SLoading();
+    }
+    if (state.status == SupervisorStatus.failure) {
+      return SBanner(
+          message:
+              'Trips could not be loaded. Retry to check pending decisions.',
+          actionLabel: 'Retry',
+          onAction: _refreshBloc);
+    }
+    if (state.attentionError != null ||
+        (_extrasError != null &&
+            (_filter == null || _filter == InboxKind.extra)) ||
+        (_ticketsError != null &&
+            (_filter == null || _filter == InboxKind.grievance))) {
+      return const SCard(
+          child: Text('Inbox is incomplete. Retry the sections above.',
+              style: SupervisorText.body));
+    }
+    if (!InboxKind.values.any(_allowed)) {
+      return const SCard(
+          child: Text('No Inbox sections are enabled for your account.',
+              style: SupervisorText.body));
     }
     final what = _filter == null ? 'decisions' : _filter!.label.toLowerCase();
     return SCard(
@@ -456,21 +633,27 @@ class _InboxEntry {
 class _Header extends StatelessWidget {
   const _Header({
     required this.total,
+    required this.incomplete,
     required this.updatedAt,
     required this.refreshing,
     required this.onRefresh,
   });
 
   final int total;
+  final bool incomplete;
   final DateTime? updatedAt;
   final bool refreshing;
   final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
-    final sub = total == 0
-        ? 'Nothing waiting'
-        : '$total decision${total == 1 ? '' : 's'} waiting';
+    final sub = incomplete
+        ? 'Some sections unavailable'
+        : refreshing
+            ? 'Checking decisions…'
+            : total == 0
+                ? 'Nothing waiting'
+                : '$total decision${total == 1 ? '' : 's'} waiting';
     final updated = updatedAt == null
         ? ''
         : ' · Updated ${DateFormat('HH:mm').format(updatedAt!.toLocal())}';
@@ -524,7 +707,8 @@ class _InboxRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
       child: Row(
         children: [
-          SIconSquare(icon: entry.kind.icon, color: tone.color, soft: tone.soft),
+          SIconSquare(
+              icon: entry.kind.icon, color: tone.color, soft: tone.soft),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -532,8 +716,6 @@ class _InboxRow extends StatelessWidget {
               children: [
                 Text(
                   entry.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.label
                       .copyWith(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
@@ -541,8 +723,6 @@ class _InboxRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     entry.context,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: SupervisorText.caption.copyWith(fontSize: 14),
                   ),
                 ],
@@ -560,10 +740,7 @@ class _InboxRow extends StatelessWidget {
                     if (entry.meta != null) ...[
                       const SizedBox(width: 8),
                       Flexible(
-                        child: Text(entry.meta!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: SupervisorText.caption),
+                        child: Text(entry.meta!, style: SupervisorText.caption),
                       ),
                     ],
                   ],
@@ -596,11 +773,16 @@ class _ViewAll extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final links = <(String, IconData, VoidCallback)>[
-      if (filter == null || filter == InboxKind.retrip)
+      if ((filter == null || filter == InboxKind.retrip) &&
+          context.canDo('schedule-operations', 'retrip-requests',
+              action: 'view'))
         ('All re-trip requests', InboxKind.retrip.icon, onRetrips),
-      if (filter == null || filter == InboxKind.breakdown)
+      if ((filter == null || filter == InboxKind.breakdown) &&
+          context.canDo('schedule-operations', 'vehicle-breakdowns',
+              action: 'view'))
         ('All breakdown reports', InboxKind.breakdown.icon, onBreakdowns),
-      if (filter == null || filter == InboxKind.grievance)
+      if ((filter == null || filter == InboxKind.grievance) &&
+          context.canDo('complaint-ticket', 'tickets', action: 'view'))
         ('All grievances', InboxKind.grievance.icon, onGrievances),
     ];
     if (links.isEmpty) return const SizedBox.shrink();

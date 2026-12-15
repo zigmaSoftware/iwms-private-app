@@ -94,7 +94,8 @@ class _SupervisorCollectionPointsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Collection points',
         subtitle: _loading ? null : '${_items.length} in your area',
       ),
@@ -197,8 +198,6 @@ class _SupervisorCollectionPointsScreenState
               Expanded(
                 child: Text(
                   item.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.heading.copyWith(fontSize: 17),
                 ),
               ),
@@ -369,8 +368,8 @@ class _SupervisorCollectionPointsScreenState
   }
 
   void _showQrDialog(BuildContext context, SupervisorCollectionPoint item) {
-    final hasLocation = item.latitude.trim().isNotEmpty &&
-        item.longitude.trim().isNotEmpty;
+    final hasLocation =
+        item.latitude.trim().isNotEmpty && item.longitude.trim().isNotEmpty;
     SSheet.show<void>(
       context,
       builder: (_) => _QrSheet(
@@ -383,7 +382,8 @@ class _SupervisorCollectionPointsScreenState
           _DialogDetail(label: 'Bins', value: '${item.binCount}'),
           if (hasLocation)
             _DialogDetail(
-                label: 'Location', value: '${item.latitude}, ${item.longitude}'),
+                label: 'Location',
+                value: '${item.latitude}, ${item.longitude}'),
         ],
       ),
     );
@@ -436,7 +436,8 @@ class _SummaryTiles extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget tile(_PointFilter f, String label, int n, Color color, IconData icon) =>
+    Widget tile(
+            _PointFilter f, String label, int n, Color color, IconData icon) =>
         SStatTile(
           value: '$n',
           label: label,
@@ -491,8 +492,8 @@ class _QrSheet extends StatelessWidget {
               label: 'Save image',
               icon: Icons.download_rounded,
               expand: true,
-              onPressed: () => shareImageFromUrl(context,
-                  url: qrUrl, fileName: fileName),
+              onPressed: () =>
+                  shareImageFromUrl(context, url: qrUrl, fileName: fileName),
             ),
           ),
           const SizedBox(width: 10),

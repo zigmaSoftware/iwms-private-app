@@ -55,9 +55,7 @@ class SCard extends StatelessWidget {
           borderRadius: SupervisorTheme.cardRadius,
           side: BorderSide(color: borderColor ?? SupervisorTheme.hairline),
         ),
-        child: onTap == null
-            ? content
-            : InkWell(onTap: onTap, child: content),
+        child: onTap == null ? content : InkWell(onTap: onTap, child: content),
       ),
     );
     return margin == null ? card : Padding(padding: margin!, child: card);
@@ -116,9 +114,10 @@ class SSectionHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) trailing!,
+          if (trailing != null) Flexible(child: trailing!),
           if (actionLabel != null && onAction != null)
-            STextButton(label: actionLabel!, onPressed: onAction!),
+            Flexible(
+                child: STextButton(label: actionLabel!, onPressed: onAction!)),
         ],
       ),
     );
@@ -151,8 +150,7 @@ class STextButton extends StatelessWidget {
       textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
     );
     if (icon == null) {
-      return TextButton(
-          onPressed: onPressed, style: style, child: Text(label));
+      return TextButton(onPressed: onPressed, style: style, child: Text(label));
     }
     return TextButton.icon(
       onPressed: onPressed,
@@ -201,8 +199,7 @@ class SPrimaryButton extends StatelessWidget {
                 const SizedBox(width: 8),
               ],
               Flexible(
-                child: Text(label,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                child: Text(label, textAlign: TextAlign.center),
               ),
             ],
           );
@@ -214,7 +211,7 @@ class SPrimaryButton extends StatelessWidget {
         disabledBackgroundColor: color.withValues(alpha: 0.45),
         disabledForegroundColor: Colors.white,
         minimumSize: Size(48, height),
-        padding: const EdgeInsets.symmetric(horizontal: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         shape: const RoundedRectangleBorder(
             borderRadius: SupervisorTheme.controlRadius),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
@@ -247,7 +244,7 @@ class SSecondaryButton extends StatelessWidget {
     final style = OutlinedButton.styleFrom(
       foregroundColor: color,
       minimumSize: const Size(48, SupervisorTheme.minTap),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       side: BorderSide(
         color: color == SupervisorTheme.strongText
             ? SupervisorTheme.inputLine
@@ -263,7 +260,7 @@ class SSecondaryButton extends StatelessWidget {
             onPressed: onPressed,
             style: style,
             icon: Icon(icon, size: 20),
-            label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            label: Text(label, textAlign: TextAlign.center),
           );
     return expand ? SizedBox(width: double.infinity, child: button) : button;
   }
@@ -284,8 +281,8 @@ class SStatusPill extends StatelessWidget {
   final SupervisorStatusStyle style;
 
   @override
-  Widget build(BuildContext context) =>
-      SPill(label: style.label, color: style.color, soft: style.soft, dot: true);
+  Widget build(BuildContext context) => SPill(
+      label: style.label, color: style.color, soft: style.soft, dot: true);
 }
 
 /// Generic soft pill.
@@ -330,8 +327,6 @@ class SPill extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -369,8 +364,6 @@ class SInfoChip extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -401,7 +394,6 @@ class SPlateChip extends StatelessWidget {
       ),
       child: Text(
         number.toUpperCase(),
-        maxLines: 1,
         style: const TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w800,
@@ -585,7 +577,8 @@ class SProgressRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = value.isNaN ? 0.0 : value.clamp(0.0, 1.0);
-    final c = color ?? (v >= 1 ? SupervisorTheme.success : SupervisorTheme.info);
+    final c =
+        color ?? (v >= 1 ? SupervisorTheme.success : SupervisorTheme.info);
     return SizedBox(
       width: size,
       height: size,
@@ -663,7 +656,8 @@ class SStatTile extends StatelessWidget {
     final accent =
         color == SupervisorTheme.strongText ? SupervisorTheme.accent : color;
     return Material(
-      color: selected ? accent.withValues(alpha: 0.08) : SupervisorTheme.surface,
+      color:
+          selected ? accent.withValues(alpha: 0.08) : SupervisorTheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: SupervisorTheme.controlRadius,
         side: BorderSide(
@@ -689,22 +683,14 @@ class SStatTile extends StatelessWidget {
                       const SizedBox(width: 6),
                     ],
                     Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          value,
-                          style: SupervisorText.stat.copyWith(color: color),
-                        ),
-                      ),
+                      child: Text(value,
+                          style: SupervisorText.stat.copyWith(color: color)),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
                   label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.caption.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -718,24 +704,58 @@ class SStatTile extends StatelessWidget {
   }
 }
 
-/// Lay out stat tiles in equal columns.
+/// Equal-width tiles that reflow according to their labels and text scale.
 class SStatRow extends StatelessWidget {
   const SStatRow({super.key, required this.children, this.gap = 8});
-
   final List<Widget> children;
   final double gap;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0) SizedBox(width: gap),
-          Expanded(child: children[i]),
+    if (children.isEmpty) return const SizedBox.shrink();
+    double preferredWidth = 112;
+    for (final tile in children.whereType<SStatTile>()) {
+      for (final (text, style, extra) in [
+        (
+          tile.label,
+          SupervisorText.caption.copyWith(fontWeight: FontWeight.w600),
+          28.0
+        ),
+        (tile.value, SupervisorText.stat, tile.icon == null ? 28.0 : 52.0),
+      ]) {
+        final painter = TextPainter(
+            text: TextSpan(text: text, style: style),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context))
+          ..layout();
+        final width = painter.width + extra;
+        if (width > preferredWidth) preferredWidth = width;
+        painter.dispose();
+      }
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      var columns = ((constraints.maxWidth + gap) / (preferredWidth + gap))
+          .floor()
+          .clamp(1, children.length);
+      if (columns > 2 && children.length % columns == 1) columns--;
+      return Column(children: [
+        for (var start = 0; start < children.length; start += columns) ...[
+          if (start > 0) SizedBox(height: gap),
+          IntrinsicHeight(
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                for (var offset = 0; offset < columns; offset++) ...[
+                  if (offset > 0) SizedBox(width: gap),
+                  Expanded(
+                      child: start + offset < children.length
+                          ? children[start + offset]
+                          : const SizedBox.shrink()),
+                ],
+              ])),
         ],
-      ],
-    );
+      ]);
+    });
   }
 }
 
@@ -766,66 +786,88 @@ class SSegmented<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = [
-      for (final s in segments)
-        _segment(s, s.value == selected, expand: !scrollable),
-    ];
+    if (segments.isEmpty) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: const BoxDecoration(
-        color: SupervisorTheme.surfaceMuted,
-        borderRadius: SupervisorTheme.controlRadius,
-      ),
+          color: SupervisorTheme.surfaceMuted,
+          borderRadius: SupervisorTheme.controlRadius),
       child: scrollable
           ? SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Row(children: items),
-            )
-          : Row(children: items),
+              child: Row(children: [
+                for (final segment in segments) _segment(segment),
+              ]))
+          : LayoutBuilder(builder: (context, constraints) {
+              double preferredWidth = 72;
+              for (final segment in segments) {
+                final painter = TextPainter(
+                    text: TextSpan(
+                        text: _label(segment),
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w700)),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context))
+                  ..layout();
+                if (painter.width + 24 > preferredWidth) {
+                  preferredWidth = painter.width + 24;
+                }
+                painter.dispose();
+              }
+              var columns = (constraints.maxWidth / preferredWidth)
+                  .floor()
+                  .clamp(1, segments.length);
+              if (columns > 2 && segments.length % columns == 1) columns--;
+              return Wrap(children: [
+                for (final segment in segments)
+                  SizedBox(
+                      width: constraints.maxWidth / columns,
+                      child: _segment(segment)),
+              ]);
+            }),
     );
   }
 
-  Widget _segment(SSegment<T> s, bool isSelected, {required bool expand}) {
-    final fg = isSelected ? SupervisorTheme.strongText : SupervisorTheme.mutedText;
-    final text = s.count == null ? s.label : '${s.label} · ${s.count}';
-    final body = Semantics(
+  String _label(SSegment<T> segment) => segment.count == null
+      ? segment.label
+      : '${segment.label} · ${segment.count}';
+
+  Widget _segment(SSegment<T> segment) {
+    final isSelected = segment.value == selected;
+    return Semantics(
       selected: isSelected,
       button: true,
       child: Material(
         color: isSelected ? SupervisorTheme.surface : Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.all(Radius.circular(9)),
-          side: isSelected
-              ? const BorderSide(color: SupervisorTheme.hairline)
-              : BorderSide.none,
-        ),
+            borderRadius: const BorderRadius.all(Radius.circular(9)),
+            side: isSelected
+                ? const BorderSide(color: SupervisorTheme.hairline)
+                : BorderSide.none),
         child: InkWell(
           borderRadius: const BorderRadius.all(Radius.circular(9)),
-          onTap: () => onChanged(s.value),
-          child: SizedBox(
-            height: 40,
+          onTap: () => onChanged(segment.value),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    text,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                      color: fg,
-                    ),
-                  ),
-                ),
-              ),
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text(_label(segment),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w600,
+                          color: isSelected
+                              ? SupervisorTheme.strongText
+                              : SupervisorTheme.mutedText))),
             ),
           ),
         ),
       ),
     );
-    return expand ? Expanded(child: body) : body;
   }
 }
 
@@ -891,8 +933,8 @@ class SToggleChip extends StatelessWidget {
         customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -982,8 +1024,8 @@ class _SSearchFieldState extends State<SSearchField> {
           fontWeight: FontWeight.w500,
           fontSize: 15,
         ),
-        prefixIcon: const Icon(Icons.search_rounded,
-            color: SupervisorTheme.mutedText),
+        prefixIcon:
+            const Icon(Icons.search_rounded, color: SupervisorTheme.mutedText),
         suffixIcon: _controller.text.isEmpty
             ? null
             : IconButton(
@@ -1223,9 +1265,8 @@ class SEmpty extends StatelessWidget {
             SPrimaryButton(
               label: actionLabel!,
               onPressed: onAction,
-              icon: tone == SupervisorTone.problem
-                  ? Icons.refresh_rounded
-                  : null,
+              icon:
+                  tone == SupervisorTone.problem ? Icons.refresh_rounded : null,
             ),
           ],
         ],

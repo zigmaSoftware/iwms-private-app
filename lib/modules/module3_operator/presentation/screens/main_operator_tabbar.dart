@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:iwms_private_app/core/di.dart';
+import 'package:iwms_private_app/core/scale/ble_scale_service.dart';
 import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/models/daily_assignment_model.dart';
 import 'package:iwms_private_app/data/models/user_model.dart';
@@ -160,6 +163,7 @@ class _MainOperatorTabBarState extends State<MainOperatorTabBar> {
   }
 
   void _logout() {
+    unawaited(BleScaleService.instance.stop());
     context.read<AuthBloc>().add(AuthLogoutRequested());
   }
 

@@ -6,6 +6,26 @@ import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets
 /// that draw under it (`extendBody`) pad their lists by this plus the inset.
 const double kSupervisorNavBarHeight = 68;
 
+double supervisorNavBarHeight(BuildContext context) =>
+    kSupervisorNavBarHeight +
+    (MediaQuery.textScalerOf(context).scale(13) - 13)
+            .clamp(0, double.infinity) *
+        2;
+
+/// Blank space kept between the last row of a list and the top of the nav
+/// bar, so nothing ends up tucked behind it.
+const double kSupervisorScrollBottomGap = 56;
+
+/// Bottom padding a scroll view under the shell's nav bar needs: the bar's
+/// full height (content + system inset) plus [gap] of clear space. Every page
+/// that draws under [SupervisorAnimatedNavBar] pads its list with this so the
+/// last item always scrolls clear of the bar.
+double supervisorScrollBottomInset(BuildContext context,
+        {double gap = kSupervisorScrollBottomGap}) =>
+    supervisorNavBarHeight(context) +
+    MediaQuery.viewPaddingOf(context).bottom +
+    gap;
+
 /// Supervisor bottom navigation (Captain 2 · Supervisor): a solid surface bar
 /// with a top line and 4 evenly spaced tabs — 24px icons, always-visible
 /// 13px labels, indigo selected state with a short indicator above the icon,
@@ -30,7 +50,9 @@ class SupervisorAnimatedNavBar extends StatelessWidget {
         items.length == 4, 'SupervisorAnimatedNavBar expects exactly 4 tabs');
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     return Container(
-      height: height + bottomInset,
+      height: height +
+          (supervisorNavBarHeight(context) - kSupervisorNavBarHeight) +
+          bottomInset,
       padding: EdgeInsets.only(bottom: bottomInset),
       decoration: const BoxDecoration(
         color: SupervisorTheme.surface,
@@ -59,6 +81,7 @@ class SupervisorNavItem {
     this.selectedIcon,
     this.badgeCount = 0,
     this.showDot = false,
+    this.badgeUrgent = true,
   });
 
   final IconData icon;
@@ -68,6 +91,10 @@ class SupervisorNavItem {
 
   /// Small red dot (e.g. "you haven't punched in") when there's no count.
   final bool showDot;
+
+  /// Red badge for decisions waiting (Inbox); false draws a calm indigo
+  /// count for plain totals (e.g. trips still open).
+  final bool badgeUrgent;
 }
 
 class _NavTab extends StatelessWidget {
@@ -85,7 +112,7 @@ class _NavTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = selected ? SupervisorTheme.accent : SupervisorTheme.mutedText;
     final badge = item.badgeCount > 0
-        ? '${item.label}, ${item.badgeCount} pending'
+        ? '${item.label}, ${item.badgeCount} ${item.badgeUrgent ? 'pending' : 'open'}'
         : item.label;
     return Semantics(
       selected: selected,
@@ -123,7 +150,12 @@ class _NavTab extends StatelessWidget {
                   Positioned(
                     top: -7,
                     left: 14,
-                    child: SCountBadge(item.badgeCount),
+                    child: SCountBadge(
+                      item.badgeCount,
+                      color: item.badgeUrgent
+                          ? SupervisorTheme.danger
+                          : SupervisorTheme.accent,
+                    ),
                   )
                 else if (item.showDot)
                   Positioned(
@@ -145,8 +177,7 @@ class _NavTab extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               item.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: color,
                 fontSize: 13,

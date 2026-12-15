@@ -101,12 +101,10 @@ class _SupervisorTripsScreenState extends State<SupervisorTripsScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                 child: SSegmented<bool>(
                   selected: _history,
-                  onChanged: (h) => h
-                      ? _openHistory()
-                      : setState(() => _history = false),
+                  onChanged: (h) =>
+                      h ? _openHistory() : setState(() => _history = false),
                   segments: [
-                    SSegment(false, 'Active',
-                        count: state.activeTrips.length),
+                    SSegment(false, 'Active', count: state.activeTrips.length),
                     const SSegment(true, 'History'),
                   ],
                 ),
@@ -186,8 +184,8 @@ class _SupervisorTripsScreenState extends State<SupervisorTripsScreen> {
       child: ListView(
           key: const PageStorageKey('supervisor-active-trips'),
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(16, 0, 16,
-              kSupervisorNavBarHeight + MediaQuery.viewPaddingOf(context).bottom + 24),
+          padding: EdgeInsets.fromLTRB(
+              16, 0, 16, supervisorScrollBottomInset(context)),
           children: [
             if (state.errorMessage != null)
               _notice(
@@ -275,8 +273,8 @@ class _SupervisorTripsScreenState extends State<SupervisorTripsScreen> {
                   ),
                 ),
               ),
-            ..._group('From earlier days', earlier, state,
-                SupervisorTheme.warning),
+            ..._group(
+                'From earlier days', earlier, state, SupervisorTheme.warning),
             ..._group('Running now', running, state, SupervisorTheme.info),
             ..._group('Not started', scheduled, state, SupervisorTheme.neutral),
           ]),
@@ -323,8 +321,7 @@ class _SupervisorTripsScreenState extends State<SupervisorTripsScreen> {
     );
   }
 
-  Widget _notice(String message, IconData icon, SupervisorTone tone) =>
-      Padding(
+  Widget _notice(String message, IconData icon, SupervisorTone tone) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: SBanner(message: message, icon: icon, tone: tone),
       );

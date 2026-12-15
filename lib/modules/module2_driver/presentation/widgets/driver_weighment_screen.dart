@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import 'package:iwms_private_app/core/ui/app_flash.dart';
+import 'package:iwms_private_app/data/repositories/api_error_text.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
 import 'package:iwms_private_app/data/models/trip_weighment_models.dart';
 import 'package:iwms_private_app/data/repositories/operator_trip_repository.dart';
@@ -98,6 +99,11 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
     super.dispose();
   }
 
+  String _failure(Object error, String fallback) {
+    if (error is ApiRequestException) return error.message;
+    return fallback;
+  }
+
   // ---------------------------------------------------------------- data
 
   Future<void> _loadTrips() async {
@@ -121,10 +127,11 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
           trips.where((t) => !t.isClosed).firstOrNull ??
           trips.firstOrNull;
       if (pick != null) _selectTrip(pick.assignmentUniqueId);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _tripsError = 'Could not load your trips.';
+        _tripsError = _failure(e,
+            'Could not load your trips. Check your connection and try again.');
         _loadingTrips = false;
       });
     }
@@ -154,7 +161,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
     } catch (e) {
       if (!mounted || _tripId != id) return;
       setState(() {
-        _stateError = e.toString();
+        _stateError =
+            _failure(e, 'Could not load this trip for weighing. Try again.');
         _loadingState = false;
       });
     }
@@ -204,7 +212,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
       if (!mounted) return;
       setState(() {
         _reading = false;
-        _readError = e.toString();
+        _readError =
+            '${_failure(e, 'Could not read the slip.')} You can enter the weights by hand below.';
       });
     }
   }
@@ -227,10 +236,9 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
     setState(() {});
   }
 
-  double get _previousNet =>
-      (_state?.hasPrevious ?? false) && _cumulative
-          ? _state!.previousNetWeightKg
-          : 0;
+  double get _previousNet => (_state?.hasPrevious ?? false) && _cumulative
+      ? _state!.previousNetWeightKg
+      : 0;
 
   /// What this reading adds over the previous weighment (before bins that
   /// already had a weight are subtracted on the server).
@@ -314,7 +322,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _saveError = e.toString();
+        _saveError = _failure(e,
+            'Could not save the weighment. Check the entries and try again.');
       });
     }
   }
@@ -351,7 +360,7 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
         foregroundColor: CaptainTheme.strongText,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Weigh',
+        title: const Text('Weighbridge entry',
             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
@@ -369,13 +378,18 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
               : _trips.isEmpty
                   ? const _Message(
                       icon: Icons.scale_outlined,
-                      text: 'No bin trip to weigh today. Start a trip and '
-                          'collect bins first.')
+                      text:
+                          'No bin trip is ready for weighing today. Start your assigned trip and collect at least one bin first.')
                   : GestureDetector(
                       onTap: () => FocusScope.of(context).unfocus(),
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                         children: [
+                          _Banner(
+                              color: CaptainTheme.info,
+                              text:
+                                  'Choose your bin trip. Add the weighbridge slip or enter its weights, then review the bins before saving.'),
+                          const SizedBox(height: 12),
                           if (_trips.length > 1) ...[
                             _tripPicker(),
                             const SizedBox(height: 12),
@@ -488,7 +502,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
           final selected = t.assignmentUniqueId == _tripId;
           return ChoiceChip(
             selected: selected,
-            onSelected: _saving ? null : (_) => _selectTrip(t.assignmentUniqueId),
+            onSelected:
+                _saving ? null : (_) => _selectTrip(t.assignmentUniqueId),
             label: Text(
               [t.areaName, t.scheduledTimeLabel]
                   .where((v) => v.isNotEmpty && v != '—')
@@ -553,7 +568,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
     final r = _slipReading;
     return _Section(
       title: 'Weighbridge slip',
-      subtitle: 'Photo of the ticket fills the form for you',
+      subtitle:
+          'Optional: take or upload a clear photo to fill the fields automatically. Check every value before saving.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -648,7 +664,9 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
             ? 'From the vehicle record'
             : 'From the last weighment';
     return _Section(
-      title: 'Reading',
+      title: 'Weighbridge reading',
+      subtitle:
+          'Use gross and tare, or enter the net weight shown on your slip.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -684,8 +702,7 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
           const SizedBox(height: 14),
           Row(children: [
             Expanded(
-                child: _Field(
-                    label: 'Weighbridge', controller: _bridgeCtrl)),
+                child: _Field(label: 'Weighbridge', controller: _bridgeCtrl)),
             const SizedBox(width: 10),
             Expanded(
                 child: _Field(label: 'Ticket no.', controller: _ticketCtrl)),
@@ -752,7 +769,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               value: _cumulative,
-              onChanged: _saving ? null : (v) => setState(() => _cumulative = v),
+              onChanged:
+                  _saving ? null : (v) => setState(() => _cumulative = v),
               title: const Text('Vehicle still carries the previous load',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
               subtitle: Text(
@@ -785,8 +803,8 @@ class _DriverWeighmentScreenState extends State<DriverWeighmentScreen> {
                   ? null
                   : () => setState(() => all
                       ? _selectedBins.clear()
-                      : _selectedBins.addAll(
-                          bins.map((b) => b.tripCollectionPointId))),
+                      : _selectedBins
+                          .addAll(bins.map((b) => b.tripCollectionPointId))),
               child: Text(all ? 'Clear' : 'Select all',
                   style: const TextStyle(fontWeight: FontWeight.w700)),
             ),
@@ -884,7 +902,8 @@ class _Field extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.findAncestorStateOfType<_DriverWeighmentScreenState>();
+    final state =
+        context.findAncestorStateOfType<_DriverWeighmentScreenState>();
     return TextField(
       controller: controller,
       onChanged: onChanged,
@@ -902,7 +921,8 @@ class _Field extends StatelessWidget {
 }
 
 class _Section extends StatelessWidget {
-  const _Section({required this.child, this.title, this.subtitle, this.trailing});
+  const _Section(
+      {required this.child, this.title, this.subtitle, this.trailing});
 
   final Widget child;
   final String? title;

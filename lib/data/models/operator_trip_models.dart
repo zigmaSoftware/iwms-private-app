@@ -186,6 +186,10 @@ class OperatorTripCollectionPoint {
   final String? statusReason;
   final DateTime? collectedAt;
   final double? collectedWeightKg;
+  final String? weightSource;
+  final String? beforeImageUrl;
+  final String? afterImageUrl;
+  final Map<String, dynamic>? extraStop;
   final OperatorTripCollectionPointBrief collectionPoint;
   final OperatorTripBinBrief bin;
 
@@ -199,6 +203,10 @@ class OperatorTripCollectionPoint {
     this.statusReason,
     this.collectedAt,
     this.collectedWeightKg,
+    this.weightSource,
+    this.beforeImageUrl,
+    this.afterImageUrl,
+    this.extraStop,
   });
 
   OperatorTripCollectionPoint copyWith({int? sequence}) =>
@@ -212,6 +220,10 @@ class OperatorTripCollectionPoint {
         statusReason: statusReason,
         collectedAt: collectedAt,
         collectedWeightKg: collectedWeightKg,
+        weightSource: weightSource,
+        beforeImageUrl: beforeImageUrl,
+        afterImageUrl: afterImageUrl,
+        extraStop: extraStop,
       );
 
   factory OperatorTripCollectionPoint.fromJson(Map<String, dynamic> json) {
@@ -223,10 +235,16 @@ class OperatorTripCollectionPoint {
       statusReason: json['status_reason']?.toString(),
       collectedAt: _parseDate(json['collected_at']),
       collectedWeightKg: _parseDouble(json['collected_weight_kg']),
+      weightSource: json['weight_source']?.toString(),
+      beforeImageUrl: json['before_image_url']?.toString(),
+      afterImageUrl: json['after_image_url']?.toString(),
+      extraStop: json['extra_stop'] is Map
+          ? Map<String, dynamic>.from(json['extra_stop'] as Map)
+          : null,
       // A stop with no bin (or a missing collection point) must not fail the
       // whole trip list: it parses to empty briefs and simply can't be scanned.
-      collectionPoint:
-          OperatorTripCollectionPointBrief.fromJson(_asMap(json['collection_point'])),
+      collectionPoint: OperatorTripCollectionPointBrief.fromJson(
+          _asMap(json['collection_point'])),
       bin: OperatorTripBinBrief.fromJson(_asMap(json['bin'])),
     );
   }
@@ -444,8 +462,8 @@ class OperatorTripProgress {
     this.bulkTotal = 0,
   });
 
-  static const empty =
-      OperatorTripProgress(collected: 0, total: 0, resolved: 0, completed: false);
+  static const empty = OperatorTripProgress(
+      collected: 0, total: 0, resolved: 0, completed: false);
 
   factory OperatorTripProgress.fromJson(Map<String, dynamic> json) {
     return OperatorTripProgress(
@@ -545,6 +563,9 @@ class OperatorTripToday {
   final String assignmentUniqueId;
   final DateTime tripDate;
   final String status;
+  final List<Map<String, dynamic>> transferredStops;
+  final double? serverTotalCollectedWeightKg;
+  final String? weighmentRevision;
   final String? scheduledTime;
   final String? actualStartTime;
   final String? actualEndTime;
@@ -587,6 +608,9 @@ class OperatorTripToday {
     required this.wasteType,
     required this.progress,
     required this.collectionPoints,
+    this.transferredStops = const [],
+    this.serverTotalCollectedWeightKg,
+    this.weighmentRevision,
     this.collectionType,
     this.householdCollections = const [],
     this.panchayat,
@@ -625,6 +649,9 @@ class OperatorTripToday {
         wasteType: wasteType,
         progress: progress,
         collectionPoints: points,
+        transferredStops: transferredStops,
+        serverTotalCollectedWeightKg: serverTotalCollectedWeightKg,
+        weighmentRevision: weighmentRevision,
         collectionType: collectionType,
         householdCollections: householdCollections,
         panchayat: panchayat,
@@ -696,8 +723,7 @@ class OperatorTripToday {
   /// resolved but the driver has not pressed "End Trip" yet, and such a trip
   /// MUST stay on the carousel — hiding it would strip the driver of the only
   /// control that can close it.
-  bool get isClosed =>
-      status.toLowerCase() == 'completed' || isExpired;
+  bool get isClosed => status.toLowerCase() == 'completed' || isExpired;
 
   /// Left unfinished past its service day; the backend closed it as Expired.
   bool get isExpired => status.toLowerCase() == 'expired';
@@ -736,7 +762,8 @@ class OperatorTripToday {
         (hasHouseholdStops == null && collectionType == 'household_collection');
     final hasBulk = hasBulkStops ||
         householdCollections.any((h) => h.isBulk) ||
-        (hasHouseholdStops == null && collectionType == 'bulk_waste_collection');
+        (hasHouseholdStops == null &&
+            collectionType == 'bulk_waste_collection');
     final parts = [
       if (hasBins) 'Bin',
       if (hasPlainHouseholds) 'Household',
@@ -745,18 +772,18 @@ class OperatorTripToday {
     return parts.join(' + ');
   }
 
-  /// Total weight collected so far, summed from the per-stop weights in
-  /// today's payload (bins and households alike). `my-trip-today` doesn't ship
-  /// an aggregate total, so we derive it to match the history summary shape.
+  /// Prefer the server's all-stop total; the embedded lists only contain the
+  /// first page. Older backends fall back to those embedded weights.
   double get totalCollectedWeightKg =>
-      collectionPoints.fold<double>(
-        0.0,
-        (sum, cp) => sum + (cp.collectedWeightKg ?? 0.0),
-      ) +
-      householdCollections.fold<double>(
-        0.0,
-        (sum, h) => sum + (h.collectedWeightKg ?? 0.0),
-      );
+      serverTotalCollectedWeightKg ??
+      (collectionPoints.fold<double>(
+            0.0,
+            (sum, cp) => sum + (cp.collectedWeightKg ?? 0.0),
+          ) +
+          householdCollections.fold<double>(
+            0.0,
+            (sum, h) => sum + (h.collectedWeightKg ?? 0.0),
+          ));
 
   /// Adapt today's single-trip payload into the history *summary* shape the
   /// driver/operator screens already render. `my-trip-today` and trip-history
@@ -848,6 +875,13 @@ class OperatorTripToday {
           ? Map<String, dynamic>.from(json['route_geojson'] as Map)
           : null,
       vehicleStart: _parseCoordinatePair(json['vehicle_start']),
+      transferredStops: (json['transferred_stops'] as List? ?? [])
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList(),
+      serverTotalCollectedWeightKg:
+          _parseDouble(json['total_collected_weight_kg']),
+      weighmentRevision: json['weighment_revision']?.toString(),
       collectionPoints: (json['collection_points'] as List? ?? [])
           .whereType<Map>()
           .map((e) => OperatorTripCollectionPoint.fromJson(
@@ -1357,7 +1391,8 @@ class OperatorTripHistorySummary {
 class BinCollectionEventEntry {
   final String uniqueId;
   final DateTime eventAt;
-  final double collectedWeightKg;
+  final double? collectedWeightKg;
+  final String? weightSource;
   final String scannedQr;
   final String binName;
   final String cpName;
@@ -1371,6 +1406,7 @@ class BinCollectionEventEntry {
     required this.uniqueId,
     required this.eventAt,
     required this.collectedWeightKg,
+    this.weightSource,
     required this.scannedQr,
     required this.binName,
     required this.cpName,
@@ -1393,7 +1429,8 @@ class BinCollectionEventEntry {
       eventAt: _parseDate(json['event_at']) ??
           _parseDate(json['created_at']) ??
           DateTime.now(),
-      collectedWeightKg: _parseDouble(json['collected_weight_kg']) ?? 0.0,
+      collectedWeightKg: _parseDouble(json['collected_weight_kg']),
+      weightSource: json['weight_source']?.toString(),
       scannedQr:
           json['scanned_qr']?.toString() ?? bin['unique_id']?.toString() ?? '',
       binName: bin['bin_name']?.toString() ?? '',

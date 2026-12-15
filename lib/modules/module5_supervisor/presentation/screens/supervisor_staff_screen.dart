@@ -72,7 +72,7 @@ class _SupervisorStaffScreenState extends State<SupervisorStaffScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: const SAppBar(title: 'Staff'),
+      appBar: SAppBar.adaptive(context, title: 'Staff'),
       body: _body(),
     );
   }

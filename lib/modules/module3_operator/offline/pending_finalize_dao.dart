@@ -4,7 +4,7 @@ import 'pending_finalize_record.dart';
 
 class PendingFinalizeDao {
   static const _dbName = 'offline_queue.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 4;
   static Database? _db;
 
   Future<Database> get database async {
@@ -22,11 +22,43 @@ class PendingFinalizeDao {
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           screen_id TEXT,
           customer_id TEXT,
+          assignment_id TEXT,
+          owner_id TEXT,
           total_weight REAL,
           entry_type TEXT,
           created_at INTEGER
         )
       ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 3) {
+          final columns =
+              await db.rawQuery('PRAGMA table_info(pending_finalize)');
+          if (columns.isEmpty) {
+            await db.execute('''CREATE TABLE pending_finalize (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              screen_id TEXT,
+              customer_id TEXT,
+              assignment_id TEXT,
+              owner_id TEXT,
+              total_weight REAL,
+              entry_type TEXT,
+              created_at INTEGER
+            )''');
+          } else if (!columns
+              .any((column) => column['name'] == 'assignment_id')) {
+            await db.execute(
+                'ALTER TABLE pending_finalize ADD COLUMN assignment_id TEXT');
+          }
+        }
+        if (oldVersion < 4) {
+          final columns =
+              await db.rawQuery('PRAGMA table_info(pending_finalize)');
+          if (!columns.any((column) => column['name'] == 'owner_id')) {
+            await db.execute(
+                'ALTER TABLE pending_finalize ADD COLUMN owner_id TEXT');
+          }
+        }
       },
     );
 
@@ -65,4 +97,3 @@ class PendingFinalizeDao {
     await db.delete('pending_finalize');
   }
 }
-

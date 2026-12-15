@@ -9,6 +9,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:animations/animations.dart';
 import 'package:intl/intl.dart';
 import 'package:iwms_private_app/core/env.dart';
+import 'package:iwms_private_app/core/scale/ble_scale_service.dart';
 import 'package:iwms_private_app/core/network/trip_stale_signal.dart';
 import 'package:iwms_private_app/core/ui/app_copy.dart';
 import 'package:iwms_private_app/core/ui/app_flash.dart';
@@ -37,6 +38,10 @@ import 'package:iwms_private_app/core/ors_service.dart';
 import 'package:iwms_private_app/core/network/authorized_dio.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/screens/attendance/attendance_driver.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/screens/captain_home_tab.dart';
+import 'package:iwms_private_app/modules/module2_driver/data/pending_bin_scan_queue.dart';
+import 'package:iwms_private_app/modules/module3_operator/offline/offline_sync_service.dart';
+import 'package:iwms_private_app/modules/module3_operator/offline/pending_record_dao.dart';
+import 'package:iwms_private_app/modules/module3_operator/offline/pending_finalize_dao.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/state/trip_sequence.dart';
 import 'package:iwms_private_app/modules/module2_driver/presentation/theme/captain_theme.dart';
@@ -160,7 +165,8 @@ class DriverHomePage extends StatefulWidget {
   State<DriverHomePage> createState() => _DriverHomePageState();
 }
 
-class _DriverHomePageState extends State<DriverHomePage> {
+class _DriverHomePageState extends State<DriverHomePage>
+    with WidgetsBindingObserver {
   _DriverTab _activeTab = _DriverTab.home;
   late final OperatorTripRepository _tripRepository;
   final MapController _mapController = MapController();
@@ -192,10 +198,92 @@ class _DriverHomePageState extends State<DriverHomePage> {
   int _unreadNotificationCount = 0;
   StreamSubscription<Map<String, dynamic>>? _pushEvents;
   StreamSubscription<String>? _staleTripEvents;
+  Timer? _extraStopRefresh;
+  int _pendingBinScanCount = 0;
+  int _pendingHouseholdCount = 0;
+  late final PendingRecordDao _householdRecordDao;
+  late final PendingFinalizeDao _householdFinalizeDao;
+  late final OfflineSyncService _householdSyncService;
+
+  Future<void> _syncPendingHouseholds() async {
+    final auth = context.read<AuthBloc>().state;
+    if (auth is! AuthStateAuthenticated ||
+        auth.emp_id == null ||
+        auth.emp_id!.isEmpty) {
+      return;
+    }
+    try {
+      Future<int> count() async {
+        final records = await _householdRecordDao.getAll();
+        final finals = await _householdFinalizeDao.getAll();
+        return {
+          for (final record in records)
+            if (record.ownerId == auth.emp_id) record.screenId,
+          for (final record in finals)
+            if (record.ownerId == auth.emp_id) record.screenId,
+        }.length;
+      }
+
+      final before = await count();
+      if (mounted && _pendingHouseholdCount != before) {
+        setState(() => _pendingHouseholdCount = before);
+      }
+      await _householdSyncService.syncAll(
+          onlyScoped: true, ownerId: auth.emp_id);
+      final after = await count();
+      if (!mounted) return;
+      if (_pendingHouseholdCount != after) {
+        setState(() => _pendingHouseholdCount = after);
+      }
+      if (after < before) await _loadAssignmentsForDriver();
+    } catch (_) {
+      // Pending visits remain on the phone for the next retry.
+    }
+  }
+
+  Future<void> _syncPendingBinScans() async {
+    final auth = context.read<AuthBloc>().state;
+    if (auth is! AuthStateAuthenticated ||
+        auth.emp_id == null ||
+        auth.emp_id!.isEmpty) {
+      return;
+    }
+    try {
+      final queue = PendingBinScanQueue.instance;
+      final waiting = await queue.countFor(auth.emp_id!);
+      if (mounted && _pendingBinScanCount != waiting) {
+        setState(() => _pendingBinScanCount = waiting);
+      }
+      final confirmed = await queue.syncFor(auth.emp_id!, _tripRepository);
+      final remaining = await queue.countFor(auth.emp_id!);
+      if (!mounted) return;
+      if (_pendingBinScanCount != remaining) {
+        setState(() => _pendingBinScanCount = remaining);
+      }
+      if (confirmed > 0) await _loadAssignmentsForDriver();
+    } catch (_) {
+      // The pending receipt remains on the phone for the next retry.
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPendingBinScans());
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _syncPendingHouseholds());
+    _extraStopRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          (ModalRoute.of(context)?.isCurrent ?? false) &&
+          !_loadingAssignments) {
+        _loadAssignmentsForDriver();
+        _syncPendingBinScans();
+        _syncPendingHouseholds();
+        _refreshUnreadNotificationCount();
+      }
+    });
     // The backend refused a write because this trip was closed or the stop
     // moved to a continuation trip — reload to show the current trip.
     _staleTripEvents = TripStaleSignal.events.listen((_) {
@@ -204,7 +292,12 @@ class _DriverHomePageState extends State<DriverHomePage> {
     // A customer tapping "I'm home now" pushes `customer_available` — reload
     // so the household jumps to the top with its badge straight away.
     _pushEvents = PushNotificationService.instance.events.listen((data) {
-      if (data['event'] == 'customer_available' && mounted) {
+      if ((data['event'] == 'customer_available' ||
+              data['event'] == 'extra_collection_assigned' ||
+              data['event'] == 'stop_reassigned' ||
+              data['event'] == 'extra_collection_expired' ||
+              data['event'] == 'extra_collection_not_assigned') &&
+          mounted) {
         _loadAssignmentsForDriver();
         _refreshUnreadNotificationCount();
       }
@@ -222,6 +315,13 @@ class _DriverHomePageState extends State<DriverHomePage> {
     // drop the choice it used to persist.
     unawaited(_clearLegacyCollectionMode());
     _tripRepository = getIt<OperatorTripRepository>();
+    _householdRecordDao = PendingRecordDao();
+    _householdFinalizeDao = PendingFinalizeDao();
+    _householdSyncService = OfflineSyncService(
+      recordDao: _householdRecordDao,
+      finalizeDao: _householdFinalizeDao,
+      baseUrl: '${ApiConfig.desktopBase}waste',
+    );
     unawaited(PushNotificationService.instance.initAndRegister(
       registerUrl: ApiConfig.registerStaffFcmToken,
     ));
@@ -245,9 +345,21 @@ class _DriverHomePageState extends State<DriverHomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _extraStopRefresh?.cancel();
     _pushEvents?.cancel();
     _staleTripEvents?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _loadAssignmentsForDriver();
+      _syncPendingBinScans();
+      _syncPendingHouseholds();
+      _refreshUnreadNotificationCount();
+    }
   }
 
   Future<void> _refreshUnreadNotificationCount() async {
@@ -263,9 +375,35 @@ class _DriverHomePageState extends State<DriverHomePage> {
   Future<void> _openNotifications() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const StaffNotificationsScreen()),
+      MaterialPageRoute(
+          builder: (_) => StaffNotificationsScreen(
+                onOpen: (screenContext, notification) async {
+                  final type = notification.notificationType;
+                  if (type != 'EXTRA_COLLECTION_ASSIGNED' &&
+                      type != 'STOP_REASSIGNED' &&
+                      type != 'EXTRA_COLLECTION_EXPIRED' &&
+                      type != 'EXTRA_COLLECTION_NOT_ASSIGNED') {
+                    return;
+                  }
+                  final key = type == 'STOP_REASSIGNED'
+                      ? 'source_assignment_id'
+                      : 'assignment_id';
+                  final tripId = notification.data[key]?.toString() ??
+                      notification.data['trip_assignment_id']?.toString();
+                  await _loadAssignmentsForDriver();
+                  if (!mounted ||
+                      tripId == null ||
+                      !_todayTrips.any((t) => t.assignmentUniqueId == tripId)) {
+                    return;
+                  }
+                  _applyTripSelection(preferredTripId: tripId);
+                  setState(() => _activeTab = _DriverTab.home);
+                  if (screenContext.mounted) Navigator.of(screenContext).pop();
+                },
+              )),
     );
     _refreshUnreadNotificationCount();
+    if (mounted) _loadAssignmentsForDriver();
   }
 
   VehicleModel? _selectedVehicleFrom(VehicleState state) {
@@ -503,11 +641,34 @@ class _DriverHomePageState extends State<DriverHomePage> {
               onLogout: () => _logout(context),
               onProfileTap: () =>
                   setState(() => _activeTab = _DriverTab.profile),
-              onDangerTap: () => DriverReportActionsSheet.show(context),
+              onDangerTap: () => DriverReportActionsSheet.show(context,
+                  onWeighmentSaved: _loadAssignmentsForDriver),
               onNotificationsTap: _openNotifications,
               unreadNotificationCount: _unreadNotificationCount,
               collapsed: pullInHeader,
             ),
+            if (_pendingBinScanCount + _pendingHouseholdCount > 0)
+              Material(
+                color: const Color(0xFFFFF2D6),
+                child: InkWell(
+                  onTap: () {
+                    _syncPendingBinScans();
+                    _syncPendingHouseholds();
+                  },
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                    child: Row(children: [
+                      const Icon(Icons.cloud_upload_outlined, size: 19),
+                      const SizedBox(width: 9),
+                      Expanded(
+                          child: Text(
+                              '${_pendingBinScanCount + _pendingHouseholdCount} visit${_pendingBinScanCount + _pendingHouseholdCount == 1 ? '' : 's'} saved on this phone · pending upload')),
+                      const Text('Retry'),
+                    ]),
+                  ),
+                ),
+              ),
             Expanded(
               child: PageTransitionSwitcher(
                 duration: const Duration(milliseconds: 320),
@@ -988,8 +1149,7 @@ class _DriverHomePageState extends State<DriverHomePage> {
         return CaptainHomeTab(
           trips: _visibleTodayTrips,
           serviceNotices: _serviceNotices,
-          closedTripCount:
-              _closedTripCount(),
+          closedTripCount: _closedTripCount(),
           loading: _loadingTrip,
           error: _tripError,
           onRefresh: _loadAssignmentsForDriver,
@@ -1190,6 +1350,7 @@ class _DriverHomePageState extends State<DriverHomePage> {
       MaterialPageRoute(builder: (_) => const OperatorTripScanScreen()),
     );
     if (!mounted) return;
+    await _syncPendingBinScans();
     if (result != null) await _loadAssignmentsForDriver();
   }
 
@@ -1209,12 +1370,14 @@ class _DriverHomePageState extends State<DriverHomePage> {
         ),
       );
       if (!mounted) return;
+      await _syncPendingHouseholds();
       await _loadAssignmentsForDriver();
     }
   }
 
   void _logout(BuildContext context) {
     if (!mounted) return;
+    unawaited(BleScaleService.instance.stop());
     context.read<AuthBloc>().add(AuthLogoutRequested());
   }
 

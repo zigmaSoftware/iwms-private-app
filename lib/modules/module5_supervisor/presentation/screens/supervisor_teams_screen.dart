@@ -94,7 +94,8 @@ class _SupervisorTeamsScreenState extends State<SupervisorTeamsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: const SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Teams',
         subtitle: 'Crews and their substitutes',
       ),
@@ -246,10 +247,10 @@ class _SupervisorTeamsScreenState extends State<SupervisorTeamsScreen> {
               ),
               const SizedBox(height: 14),
               ...switch (_tab) {
-                _TeamsTab.assigned => _teamList(assigned, state.assignments,
-                    'No team is on a trip today.'),
-                _TeamsTab.unassigned => _teamList(unassigned,
-                    state.assignments, 'Every team has a trip today.',
+                _TeamsTab.assigned => _teamList(
+                    assigned, state.assignments, 'No team is on a trip today.'),
+                _TeamsTab.unassigned => _teamList(unassigned, state.assignments,
+                    'Every team has a trip today.',
                     done: true),
                 _TeamsTab.alternates => _alternateList(),
               },
@@ -273,7 +274,8 @@ class _SupervisorTeamsScreenState extends State<SupervisorTeamsScreen> {
             icon: Icons.groups_2_outlined,
             tone: done && _teams.isNotEmpty ? SupervisorTone.done : null,
             title: _teams.isEmpty ? 'No teams yet' : emptyMessage,
-            message: _teams.isEmpty ? 'Tap "New" to create the first team.' : null,
+            message:
+                _teams.isEmpty ? 'Tap "New" to create the first team.' : null,
           ),
         ),
       ];
@@ -490,8 +492,6 @@ class _TeamCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(_title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: SupervisorText.heading.copyWith(fontSize: 17)),
               ),
               if (approval.isNotEmpty &&
@@ -591,9 +591,8 @@ class _TeamCard extends StatelessWidget {
     required OperatorTripCrewMember? member,
     required bool showAttendance,
   }) {
-    final displayName = name.trim().isNotEmpty
-        ? name
-        : (member?.displayName ?? '');
+    final displayName =
+        name.trim().isNotEmpty ? name : (member?.displayName ?? '');
     return SPersonRow(
       name: displayName,
       subtitle: [
@@ -630,8 +629,6 @@ class _AlternateCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   alt.displayCode.isNotEmpty ? alt.displayCode : alt.uniqueId,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.heading.copyWith(fontSize: 17),
                 ),
               ),
@@ -653,11 +650,9 @@ class _AlternateCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 6),
-          SPersonRow(
-              name: alt.driverName, subtitle: 'Driver', dense: true),
+          SPersonRow(name: alt.driverName, subtitle: 'Driver', dense: true),
           const Divider(height: 1, color: SupervisorTheme.hairline),
-          SPersonRow(
-              name: alt.operatorName, subtitle: 'Operator', dense: true),
+          SPersonRow(name: alt.operatorName, subtitle: 'Operator', dense: true),
           if (alt.changeReason.isNotEmpty) ...[
             const SizedBox(height: 8),
             SBanner(

@@ -46,8 +46,8 @@ class SupervisorRetripRequestsPanel extends StatelessWidget {
                       count == 1
                           ? 'Re-trip request needs your decision'
                           : '$count re-trip requests need your decision',
-                      style: SupervisorText.label.copyWith(
-                          fontSize: 15, fontWeight: FontWeight.w700),
+                      style: SupervisorText.label
+                          .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
@@ -113,7 +113,8 @@ class _RetripRow extends StatelessWidget {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(kind, style: SupervisorText.caption.copyWith(fontSize: 14)),
+                Text(kind,
+                    style: SupervisorText.caption.copyWith(fontSize: 14)),
                 if (request.vehicleNo.isNotEmpty) SPlateChip(request.vehicleNo),
               ],
             ),
@@ -152,8 +153,6 @@ class _RetripRow extends StatelessWidget {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(request.requestedByName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: SupervisorText.caption.copyWith(fontSize: 14)),
                   ),
                 ] else

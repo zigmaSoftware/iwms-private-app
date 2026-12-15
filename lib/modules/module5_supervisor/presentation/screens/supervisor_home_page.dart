@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:intl/intl.dart';
 
 import 'package:iwms_private_app/core/api_config.dart';
 import 'package:iwms_private_app/core/push/push_notification_service.dart';
@@ -34,15 +33,7 @@ import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets/supervisor_waste_summary_cards.dart';
 import 'package:iwms_private_app/shared/widgets/staff_notifications_screen.dart';
 
-/// Today tab — the supervisor's control room, top to bottom:
-///   1. top bar (identity, duty chip, bell, menu)
-///   2. "Needs you now": up to 6 decision cards, red first, or "All clear"
-///   3. Today at a glance: trips-done ring + Running / Not started / Done /
-///      Cancelled, carried-over strip, "Updated 10:42"
-///   4. Today's routes (plan + trip cards, Assign, No collection, Restore)
-///   5. Waste collected
-///   6. Manage grid (Points, Households, Vehicles, Teams, Staff, Staff
-///      attendance, Crew on duty, Live map, Trip history)
+/// Daily operations: decisions, trips, frequent tools, then collection totals.
 class SupervisorHomePage extends StatefulWidget {
   const SupervisorHomePage({
     super.key,
@@ -53,8 +44,10 @@ class SupervisorHomePage extends StatefulWidget {
     this.onOpenTeam,
     this.onOpenMe,
     this.onOpenInbox,
+    this.attendanceAllowed = true,
   });
 
+  final bool attendanceAllowed;
   final String name;
   final String? empId;
   final VoidCallback onLogout;
@@ -83,6 +76,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
   int _collectionPointCount = 0;
   int _householdCount = 0;
   int _unreadNotificationCount = 0;
+  bool _grievancesUnavailable = false;
 
   @override
   void initState() {
@@ -136,11 +130,16 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
     try {
       final tickets = await _grievanceRepo.fetchTickets();
       if (!mounted) return;
-      setState(() => _openTickets = tickets
-          .where((t) => !_finalTicketCodes
-              .contains((t.statusCode ?? '').toUpperCase()))
-          .toList());
-    } catch (_) {}
+      setState(() {
+        _grievancesUnavailable = false;
+        _openTickets = tickets
+            .where((t) =>
+                !_finalTicketCodes.contains((t.statusCode ?? '').toUpperCase()))
+            .toList();
+      });
+    } catch (_) {
+      if (mounted) setState(() => _grievancesUnavailable = true);
+    }
   }
 
   Future<void> _loadHierarchyCounts() async {
@@ -191,6 +190,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
             children: [
               SupervisorHeader(
                 name: widget.name,
+                attendanceAllowed: widget.attendanceAllowed,
                 empId: widget.empId,
                 onLogout: widget.onLogout,
                 zoneLabel: state.scopeLabel,
@@ -224,76 +224,49 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
       );
     }
 
-    final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return RefreshIndicator(
       color: SupervisorTheme.accent,
       onRefresh: _refreshAll,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
-            16, 4, 16, kSupervisorNavBarHeight + bottom + 24),
+            16, 4, 16, supervisorScrollBottomInset(context)),
         children: [
           _DecisionStrip(
             items: _decisions(state),
-            attentionError: state.attentionError,
-            onRetry: _refreshBloc,
+            attentionError: state.attentionError ??
+                (_grievancesUnavailable
+                    ? 'Grievances could not be checked.'
+                    : null),
+            onRetry: _refreshAll,
+            onViewAll: widget.onOpenInbox,
           ),
-          const SizedBox(height: 24),
-          _Glance(
+          _TripOverview(
             state: state,
             onOpenTrips: widget.onOpenTrips,
-            onRefresh: _refreshAll,
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           SupervisorTodayOperations(
             updatedAt: state.updatedAt,
             assignments: state.assignments,
             onChanged: () => context.read<SupervisorBloc>().refresh(),
             onOpenTrips: widget.onOpenTrips,
           ),
-          const SizedBox(height: 24),
-          const SupervisorWasteSummaryCards(),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          SupervisorWasteSummaryCards(
+              compact: true, refreshToken: state.updatedAt),
+          const SizedBox(height: 20),
           _manage(state),
         ],
       ),
     );
   }
 
-  // ── 1. Needs you now ───────────────────────────────────────────────
+  // ── Pending decisions ───────────────────────────────────────────────
 
   List<_Decision> _decisions(SupervisorState s) {
     final out = <_Decision>[];
     final inbox = widget.onOpenInbox;
-
-    final retrips = s.pendingRetripRequests;
-    if (retrips.isNotEmpty) {
-      final soonest = [...retrips]..sort((a, b) {
-          final ax = a.expiresAt ?? DateTime(9999);
-          final bx = b.expiresAt ?? DateTime(9999);
-          return ax.compareTo(bx);
-        });
-      final first = soonest.first;
-      final expiry = first.expiryLabel();
-      out.add(_Decision(
-        tone: SupervisorTone.problem,
-        icon: Icons.replay_rounded,
-        count: retrips.length,
-        title: retrips.length == 1 ? 'Re-trip waiting' : 'Re-trips waiting',
-        context: retrips.length == 1
-            ? [first.areaName, expiry].where((v) => v.trim().isNotEmpty).join(' · ')
-            : expiry.isEmpty
-                ? 'Approve or decline'
-                : 'Nearest: $expiry',
-        onTap: retrips.length == 1
-            ? () async {
-                final decided =
-                    await SupervisorRetripReviewScreen.push(context, first);
-                if (decided == true && mounted) _refreshBloc();
-              }
-            : inbox,
-      ));
-    }
 
     final breakdowns = s.pendingBreakdowns;
     if (breakdowns.isNotEmpty) {
@@ -312,8 +285,40 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
             : 'Plan a replacement vehicle',
         onTap: breakdowns.length == 1
             ? () async {
-                await _push(SupervisorBreakdownsScreen(breakdownId: b.uniqueId));
+                await _push(
+                    SupervisorBreakdownsScreen(breakdownId: b.uniqueId));
                 if (mounted) _refreshBloc();
+              }
+            : inbox,
+      ));
+    }
+
+    final retrips = s.pendingRetripRequests;
+    if (retrips.isNotEmpty) {
+      final soonest = [...retrips]..sort((a, b) {
+          final ax = a.expiresAt ?? DateTime(9999);
+          final bx = b.expiresAt ?? DateTime(9999);
+          return ax.compareTo(bx);
+        });
+      final first = soonest.first;
+      final expiry = first.expiryLabel();
+      out.add(_Decision(
+        tone: SupervisorTone.problem,
+        icon: Icons.replay_rounded,
+        count: retrips.length,
+        title: retrips.length == 1 ? 'Re-trip waiting' : 'Re-trips waiting',
+        context: retrips.length == 1
+            ? [first.areaName, expiry]
+                .where((v) => v.trim().isNotEmpty)
+                .join(' · ')
+            : expiry.isEmpty
+                ? 'Approve or decline'
+                : 'Nearest: $expiry',
+        onTap: retrips.length == 1
+            ? () async {
+                final decided =
+                    await SupervisorRetripReviewScreen.push(context, first);
+                if (decided == true && mounted) _refreshBloc();
               }
             : inbox,
       ));
@@ -347,11 +352,14 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
         count: delays.length,
         title: delays.length == 1 ? 'Delay reported' : 'Delays reported',
         context: delays.length == 1
-            ? [a.areaName, alert.detail].where((v) => v.trim().isNotEmpty).join(' · ')
+            ? [a.areaName, alert.detail]
+                .where((v) => v.trim().isNotEmpty)
+                .join(' · ')
             : 'Acknowledge or resolve',
         onTap: delays.length == 1
             ? () async {
-                await _push(SupervisorDelayReviewScreen(reportId: alert.refId!));
+                await _push(
+                    SupervisorDelayReviewScreen(reportId: alert.refId!));
                 if (mounted) _refreshBloc();
               }
             : inbox,
@@ -379,8 +387,8 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
                   .join(' · ')
               : 'Call the drivers',
           onTap: overdue.length == 1
-              ? () => SupervisorAssignmentDetailSheet.show(
-                  context, overdue.first)
+              ? () =>
+                  SupervisorAssignmentDetailSheet.show(context, overdue.first)
               : widget.onOpenTrips,
         ));
       }
@@ -410,10 +418,10 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
       ));
     }
 
-    return out.take(6).toList();
+    return out;
   }
 
-  // ── 5. Manage ──────────────────────────────────────────────────────
+  // ── Tools ──────────────────────────────────────────────────────
 
   Widget _manage(SupervisorState state) {
     final assignments = state.assignments;
@@ -428,95 +436,135 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
         .toSet()
         .length;
 
-    final tiles = <_ManageTile>[
-      _ManageTile(
+    final tiles = <_ToolSpec>[
+      _ToolSpec(
         icon: Icons.place_outlined,
         label: 'Points',
-        sub: '$_collectionPointCount points',
+        sub: _collectionPointCount > 0 ? '$_collectionPointCount' : '',
         color: SupervisorTheme.success,
-        onTap: () => _push(const SupervisorCollectionPointsScreen(),
-            shareBloc: true),
+        onTap: () =>
+            _push(const SupervisorCollectionPointsScreen(), shareBloc: true),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.home_work_outlined,
         label: 'Households',
-        sub: '$_householdCount homes',
+        sub: _householdCount > 0 ? '$_householdCount' : '',
         color: SupervisorTheme.warning,
-        onTap: () =>
-            _push(const SupervisorHouseholdsScreen(), shareBloc: true),
+        onTap: () => _push(const SupervisorHouseholdsScreen(), shareBloc: true),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.local_shipping_outlined,
         label: 'Vehicles',
-        sub: '$vehicles on trips',
+        sub: vehicles > 0 ? '$vehicles out' : '',
         color: SupervisorTheme.info,
         onTap: () => _push(const SupervisorVehiclesScreen(), shareBloc: true),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.groups_outlined,
         label: 'Teams',
-        sub: '$teams on trips',
+        sub: teams > 0 ? '$teams out' : '',
         color: SupervisorTheme.accent,
         onTap: () => _push(const SupervisorTeamsScreen(), shareBloc: true),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.badge_outlined,
         label: 'Staff',
-        sub: 'Directory',
+        sub: '',
         color: SupervisorTheme.primarySoft,
         onTap: () => _push(const SupervisorStaffScreen()),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.how_to_reg_outlined,
-        label: 'Staff attendance',
-        sub: 'Punch records',
+        label: 'Attendance',
+        sub: '',
         color: SupervisorTheme.success,
         // Read-only oversight: staff directory → each staff's punch records.
         onTap: () => _push(const SupervisorStaffAttendanceScreen()),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.engineering_outlined,
-        label: 'Crew on duty',
-        sub: "Today's crew",
+        label: 'Crew',
+        sub: '',
         color: SupervisorTheme.info,
         onTap: widget.onOpenTeam,
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.map_outlined,
         label: 'Live map',
-        sub: 'All vehicles',
+        sub: '',
         color: SupervisorTheme.danger,
         // The live-tracking map (all vehicles) self-provides its bloc.
         onTap: () => _push(const MapScreen()),
       ),
-      _ManageTile(
+      _ToolSpec(
         icon: Icons.history_rounded,
-        label: 'Trip history',
-        sub: 'Past trips',
+        label: 'History',
+        sub: '',
         color: SupervisorTheme.neutral,
         onTap: () => _push(const SupervisorHistoryScreen()),
       ),
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    // The three tools a supervisor reaches for during the day sit in one
+    // row; everything else is one tap away in "All tools".
+    const quick = ['Vehicles', 'Teams', 'Live map'];
+    final row = [
+      for (final label in quick) tiles.firstWhere((t) => t.label == label),
+      _ToolSpec(
+        icon: Icons.apps_rounded,
+        label: 'All tools',
+        sub: '',
+        color: SupervisorTheme.neutral,
+        onTap: () => _openAllTools(tiles),
+      ),
+    ];
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SSectionHeader(title: 'Manage'),
-        LayoutBuilder(
-          builder: (context, c) {
-            const gap = 10.0;
-            final cols = c.maxWidth < 330 ? 2 : 3;
-            final w = (c.maxWidth - gap * (cols - 1)) / cols;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                for (final t in tiles) SizedBox(width: w, child: t),
-              ],
-            );
-          },
-        ),
+        for (final t in row)
+          Expanded(
+            child: _Shortcut(
+              icon: t.icon,
+              label: t.label,
+              count: t.sub,
+              onTap: t.onTap,
+            ),
+          ),
       ],
+    );
+  }
+
+  void _openAllTools(List<_ToolSpec> tiles) {
+    SSheet.show<void>(
+      context,
+      builder: (sheetContext) => SSheet(
+        title: 'All tools',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var start = 0; start < tiles.length; start += 4)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var offset = 0; offset < 4; offset++)
+                    Expanded(
+                      child: start + offset >= tiles.length
+                          ? const SizedBox.shrink()
+                          : _Shortcut(
+                              icon: tiles[start + offset].icon,
+                              label: tiles[start + offset].label,
+                              count: tiles[start + offset].sub,
+                              onTap: () {
+                                Navigator.of(sheetContext).pop();
+                                tiles[start + offset].onTap?.call();
+                              },
+                            ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -541,38 +589,81 @@ class _Decision {
   final VoidCallback? onTap;
 }
 
+/// "Waiting for your decision": one card of compact rows, most urgent
+/// first; nothing at all when there is nothing to decide.
 class _DecisionStrip extends StatelessWidget {
   const _DecisionStrip({
     required this.items,
     required this.attentionError,
     required this.onRetry,
+    this.onViewAll,
   });
 
   final List<_Decision> items;
   final String? attentionError;
   final VoidCallback onRetry;
+  final VoidCallback? onViewAll;
+
+  static const _maxRows = 4;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SSectionHeader(
-          title: 'Needs you now',
-          count: items.isEmpty ? null : items.fold<int>(0, (n, d) => n + d.count),
-        ),
-        if (items.isEmpty)
-          const _AllClear()
-        else
-          for (final d in items)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _DecisionCard(d: d),
+    if (items.isEmpty && attentionError == null) return const SizedBox.shrink();
+    final total = items.fold<int>(0, (n, d) => n + d.count);
+    final shown = items.take(_maxRows).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (items.isNotEmpty)
+            SCard(
+              padding: EdgeInsets.zero,
+              edgeColor: items.first.tone.color,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                    child: Row(children: [
+                      Expanded(
+                        child: Text('Waiting for your decision',
+                            style: SupervisorText.label.copyWith(
+                                fontWeight: FontWeight.w700)),
+                      ),
+                      SCountBadge(total),
+                    ]),
+                  ),
+                  for (final (i, d) in shown.indexed) ...[
+                    if (i > 0)
+                      const Divider(
+                          height: 1,
+                          indent: 14,
+                          color: SupervisorTheme.hairline),
+                    _DecisionRow(d: d),
+                  ],
+                  if (onViewAll != null &&
+                      (items.length > _maxRows || total > shown.length)) ...[
+                    const Divider(height: 1, color: SupervisorTheme.hairline),
+                    InkWell(
+                      onTap: onViewAll,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                            minHeight: SupervisorTheme.minTap),
+                        child: Center(
+                          child: Text('View all in Inbox',
+                              style: SupervisorText.label.copyWith(
+                                  color: SupervisorTheme.accent,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-        if (attentionError != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: InkWell(
+          if (attentionError != null)
+            InkWell(
               onTap: onRetry,
               borderRadius: SupervisorTheme.controlRadius,
               child: ConstrainedBox(
@@ -581,209 +672,57 @@ class _DecisionStrip extends StatelessWidget {
                 child: Row(
                   children: [
                     const Icon(Icons.sync_problem_rounded,
-                        size: 20, color: SupervisorTheme.warning),
+                        size: 18, color: SupervisorTheme.warning),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Some decisions could not be checked. Tap to retry.',
+                        'Some decisions could not be checked.',
                         style: SupervisorText.caption.copyWith(
                             color: SupervisorTheme.warning,
                             fontWeight: FontWeight.w600),
                       ),
                     ),
+                    Text('Retry',
+                        style: SupervisorText.caption.copyWith(
+                            color: SupervisorTheme.warning,
+                            fontWeight: FontWeight.w800)),
                   ],
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
 
-class _DecisionCard extends StatelessWidget {
-  const _DecisionCard({required this.d});
+class _DecisionRow extends StatelessWidget {
+  const _DecisionRow({required this.d});
 
   final _Decision d;
 
   @override
   Widget build(BuildContext context) {
-    return SCard(
+    final line = [
+      d.count > 1 ? '${d.count} ${d.title.toLowerCase()}' : d.title,
+      if (d.context.trim().isNotEmpty) d.context.trim(),
+    ].join(' · ');
+    return InkWell(
       onTap: d.onTap,
-      edgeColor: d.tone.color,
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-      child: Row(
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              SIconSquare(icon: d.icon, color: d.tone.color, soft: d.tone.soft),
-              if (d.count > 1)
-                Positioned(
-                  top: -6,
-                  right: -8,
-                  child: SCountBadge(d.count),
-                ),
-            ],
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(d.title,
-                    style: SupervisorText.label
-                        .copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
-                if (d.context.trim().isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(d.context,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: SupervisorText.caption.copyWith(fontSize: 14)),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text('Review',
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: d.tone.color)),
-          Icon(Icons.chevron_right_rounded, color: d.tone.color),
-        ],
-      ),
-    );
-  }
-}
-
-class _AllClear extends StatelessWidget {
-  const _AllClear();
-
-  @override
-  Widget build(BuildContext context) {
-    return SCard(
-      color: SupervisorTheme.successSoft,
-      borderColor: SupervisorTheme.success.withValues(alpha: 0.25),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: const BoxDecoration(
-              color: SupervisorTheme.success,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.check_rounded, color: Colors.white),
-          ),
-          const SizedBox(width: 14),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('All clear',
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: SupervisorTheme.success)),
-                SizedBox(height: 2),
-                Text('Nothing is waiting for you right now.',
-                    style: TextStyle(
-                        fontSize: 14, color: SupervisorTheme.strongText)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Today at a glance ──────────────────────────────────────────────────
-
-class _Glance extends StatelessWidget {
-  const _Glance({
-    required this.state,
-    required this.onOpenTrips,
-    required this.onRefresh,
-  });
-
-  final SupervisorState state;
-  final VoidCallback? onOpenTrips;
-  final Future<void> Function() onRefresh;
-
-  @override
-  Widget build(BuildContext context) {
-    final k = state.kpis;
-    final cancelled = state.assignments.where((a) => a.isCancelled).length;
-    final planned = (k.total - cancelled).clamp(0, 1 << 30);
-    final done = k.completed;
-    final carried = state.carriedOver.length;
-    final updated = state.updatedAt == null
-        ? null
-        : DateFormat('HH:mm').format(state.updatedAt!.toLocal());
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SSectionHeader(
-          title: 'Today at a glance',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (updated != null)
-                Text('Updated $updated', style: SupervisorText.caption),
-              SizedBox(
-                width: SupervisorTheme.minTap,
-                height: SupervisorTheme.minTap,
-                child: state.refreshing
-                    ? const Center(
-                        child: SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: SupervisorTheme.accent),
-                        ),
-                      )
-                    : IconButton(
-                        tooltip: 'Refresh',
-                        onPressed: onRefresh,
-                        icon: const Icon(Icons.refresh_rounded,
-                            color: SupervisorTheme.strongText),
-                      ),
-              ),
-            ],
-          ),
-        ),
-        SCard(
-          onTap: onOpenTrips,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
           child: Row(
             children: [
-              SProgressRing(
-                value: planned == 0 ? 0 : done / planned,
-                label: '$done/$planned',
-                caption: 'trips done',
-                color: SupervisorTheme.success,
-              ),
-              const SizedBox(width: 16),
+              Icon(d.icon, size: 22, color: d.tone.color),
+              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      planned == 0
-                          ? 'No trips planned today'
-                          : done >= planned
-                              ? 'All trips completed'
-                              : '${planned - done} trip${planned - done == 1 ? '' : 's'} still to finish',
-                      style: SupervisorText.heading,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${k.inProgress} running · ${k.scheduled} not started',
-                      style: SupervisorText.caption.copyWith(fontSize: 14),
-                    ),
-                  ],
+                child: Text(
+                  line,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: SupervisorText.label.copyWith(fontSize: 15),
                 ),
               ),
               const Icon(Icons.chevron_right_rounded,
@@ -791,42 +730,80 @@ class _Glance extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        SStatRow(children: [
-          SStatTile(
-            value: '${k.inProgress}',
-            label: 'Running',
-            color: SupervisorTheme.info,
-            onTap: onOpenTrips,
-          ),
-          SStatTile(
-            value: '${k.scheduled}',
-            label: 'Not started',
-            color: SupervisorTheme.warning,
-            onTap: onOpenTrips,
-          ),
-          SStatTile(
-            value: '$done',
-            label: 'Done',
-            color: SupervisorTheme.success,
-            onTap: onOpenTrips,
-          ),
-          SStatTile(
-            value: '$cancelled',
-            label: 'Cancelled',
-            color: SupervisorTheme.neutral,
-            onTap: onOpenTrips,
-          ),
-        ]),
-        if (carried > 0) ...[
+      ),
+    );
+  }
+}
+
+class _TripOverview extends StatelessWidget {
+  const _TripOverview({required this.state, required this.onOpenTrips});
+  final SupervisorState state;
+  final VoidCallback? onOpenTrips;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = state.kpis;
+    final cancelled = (state.workbench?.today ?? state.assignments)
+        .where((a) => a.isCancelled)
+        .length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SStatRow(
+          gap: 8,
+          children: [
+            SStatTile(
+              value: '${k.inProgress}',
+              label: 'Running',
+              color: SupervisorTheme.info,
+              onTap: onOpenTrips,
+            ),
+            SStatTile(
+              value: '${k.scheduled}',
+              label: 'Waiting',
+              color: SupervisorTheme.warning,
+              onTap: onOpenTrips,
+            ),
+            SStatTile(
+              value: '${k.completed}',
+              label: 'Done',
+              color: SupervisorTheme.success,
+              onTap: onOpenTrips,
+            ),
+            SStatTile(
+              value: '$cancelled',
+              label: 'Cancelled',
+              color: SupervisorTheme.neutral,
+              onTap: onOpenTrips,
+            ),
+          ],
+        ),
+        if (state.carriedOver.isNotEmpty) ...[
           const SizedBox(height: 10),
-          SBanner(
-            tone: SupervisorTone.waiting,
-            icon: Icons.history_toggle_off_rounded,
-            message:
-                '$carried trip${carried == 1 ? '' : 's'} from earlier days still open',
-            actionLabel: 'View',
-            onAction: onOpenTrips,
+          InkWell(
+            onTap: onOpenTrips,
+            borderRadius: SupervisorTheme.controlRadius,
+            child: ConstrainedBox(
+              constraints:
+                  const BoxConstraints(minHeight: SupervisorTheme.minTap),
+              child: Row(children: [
+                const Icon(Icons.history_toggle_off_rounded,
+                    size: 18, color: SupervisorTheme.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${state.carriedOver.length} '
+                    '${state.carriedOver.length == 1 ? 'trip' : 'trips'} '
+                    'from earlier days still open',
+                    style: SupervisorText.caption.copyWith(
+                        color: SupervisorTheme.warning,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded,
+                    size: 18, color: SupervisorTheme.warning),
+              ]),
+            ),
           ),
         ],
       ],
@@ -834,53 +811,103 @@ class _Glance extends StatelessWidget {
   }
 }
 
+class _Shortcut extends StatelessWidget {
+  const _Shortcut(
+      {required this.icon,
+      required this.label,
+      required this.onTap,
+      this.count = ''});
+  final IconData icon;
+  final String label;
+  final String count;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: count.isEmpty ? label : '$label, $count',
+        excludeSemantics: true,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: SupervisorTheme.controlRadius,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+              child: Column(children: [
+                _GeneratedToolIcon(icon: icon),
+                const SizedBox(height: 6),
+                Text(label,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: SupervisorText.caption.copyWith(
+                        color: SupervisorTheme.strongText,
+                        fontWeight: FontWeight.w600)),
+                if (count.isNotEmpty)
+                  Text(count,
+                      textAlign: TextAlign.center,
+                      style: SupervisorText.caption),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Each cell uses the original transparent generated atlas without tinting.
+class _GeneratedToolIcon extends StatelessWidget {
+  const _GeneratedToolIcon({required this.icon});
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final index = <IconData, int>{
+          Icons.map_outlined: 0,
+          Icons.how_to_reg_outlined: 1,
+          Icons.engineering_outlined: 2,
+          Icons.grid_view_rounded: 3,
+          Icons.place_outlined: 4,
+          Icons.home_work_outlined: 5,
+          Icons.local_shipping_outlined: 6,
+          Icons.groups_outlined: 7,
+          Icons.badge_outlined: 8,
+          Icons.history_rounded: 9,
+        }[icon] ??
+        3;
+    return ExcludeSemantics(
+        child: SizedBox(
+      width: 48,
+      height: 48,
+      child: ClipRect(
+          child: OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: 192,
+        maxWidth: 192,
+        minHeight: 192,
+        maxHeight: 192,
+        child: Transform.translate(
+          offset:
+              Offset(-(index % 4) * 48.0, -(140 + (index ~/ 4) * 340) * .15),
+          child: Image.asset('assets/icons/supervisor_tools_atlas.png',
+              width: 192, height: 192, filterQuality: FilterQuality.medium),
+        ),
+      )),
+    ));
+  }
+}
+
 // ── Manage tile ────────────────────────────────────────────────────────
 
-class _ManageTile extends StatelessWidget {
-  const _ManageTile({
-    required this.icon,
-    required this.label,
-    required this.sub,
-    required this.color,
-    required this.onTap,
-  });
-
+class _ToolSpec {
+  const _ToolSpec(
+      {required this.icon,
+      required this.label,
+      required this.sub,
+      required this.color,
+      required this.onTap});
   final IconData icon;
   final String label;
   final String sub;
   final Color color;
   final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SCard(
-      onTap: onTap,
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 96),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            SIconSquare(
-              icon: icon,
-              color: color,
-              soft: color.withValues(alpha: 0.10),
-            ),
-            const SizedBox(height: 10),
-            Text(label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: SupervisorText.label.copyWith(
-                    fontWeight: FontWeight.w700, height: 1.2)),
-            const SizedBox(height: 2),
-            Text(sub,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: SupervisorText.caption),
-          ],
-        ),
-      ),
-    );
-  }
 }

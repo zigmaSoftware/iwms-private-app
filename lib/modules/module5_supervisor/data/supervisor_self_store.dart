@@ -38,12 +38,15 @@ class SupervisorProfile {
     }
 
     final personal = data['personal'] is Map ? data['personal'] as Map : null;
-    final registered = s(data['attendance_reg_image']);
+    // Private staff-profile's legacy photo is the Employee reference face.
+    final registered = s(data['attendance_reg_image']) ?? s(data['photo']);
     final photo = registered ?? s(data['photo']);
     return SupervisorProfile(
       empId: s(data['emp_id']),
       photoUrl: photo == null ? null : _mediaUrl(photo),
-      hasRegisteredFace: registered != null,
+      hasRegisteredFace: data['has_registered_face'] is bool
+          ? data['has_registered_face'] as bool
+          : registered != null,
       companyName: s(data['company_name']),
       projectName: s(data['project_name']),
       designation: s(data['designation']),
@@ -134,6 +137,7 @@ class SupervisorSelfStore {
 
   String? _profileFor;
   Future<SupervisorProfile?>? _profileInFlight;
+  int _profileVersion = 0;
 
   /// Cached per [empId]; pass [refresh] after a face registration.
   Future<SupervisorProfile?> loadProfile(String? empId,
@@ -146,11 +150,12 @@ class SupervisorSelfStore {
     if (!refresh && _profileFor == id && _profileInFlight != null) {
       return _profileInFlight!;
     }
+    if (_profileFor != id) profile.value = null;
     _profileFor = id;
-    return _profileInFlight = _fetchProfile(id);
+    return _profileInFlight = _fetchProfile(id, ++_profileVersion);
   }
 
-  Future<SupervisorProfile?> _fetchProfile(String id) async {
+  Future<SupervisorProfile?> _fetchProfile(String id, int version) async {
     try {
       final dio = await authorizedDio();
       final res = await dio.get(
@@ -160,15 +165,36 @@ class SupervisorSelfStore {
       final json = res.data;
       if (json is Map && json['status'] == 'success' && json['data'] is Map) {
         final p = SupervisorProfile.fromJson(json['data'] as Map);
-        profile.value = p;
+        if (_profileFor == id && version == _profileVersion) profile.value = p;
         return p;
       }
     } catch (_) {
       // Caller shows its own fallback; the top bar just keeps initials.
     } finally {
-      _profileInFlight = null;
+      if (version == _profileVersion) _profileInFlight = null;
     }
     return profile.value;
+  }
+
+  /// Apply the saved server image immediately, even if the follow-up GET fails.
+  void acceptRegistration(String empId, String imagePath) {
+    if (imagePath.trim().isEmpty) return;
+    final previous = _profileFor == empId ? profile.value : null;
+    ++_profileVersion;
+    _profileInFlight = null;
+    _profileFor = empId;
+    profile.value = SupervisorProfile(
+      empId: previous?.empId,
+      photoUrl: SupervisorProfile._mediaUrl(imagePath),
+      hasRegisteredFace: true,
+      companyName: previous?.companyName,
+      projectName: previous?.projectName,
+      designation: previous?.designation,
+      department: previous?.department,
+      mobile: previous?.mobile,
+      email: previous?.email,
+      joinedOn: previous?.joinedOn,
+    );
   }
 
   /// Throws on network failure so the Me tab can show a retry banner.
@@ -198,6 +224,8 @@ class SupervisorSelfStore {
 
   /// Forget everything on logout / user switch.
   void clear() {
+    ++_profileVersion;
+    _profileInFlight = null;
     _profileFor = null;
     profile.value = null;
     today.value = null;

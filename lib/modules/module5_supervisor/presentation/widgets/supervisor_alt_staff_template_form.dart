@@ -258,7 +258,6 @@ class _SupervisorAltStaffTemplateFormState
                     value: t.uniqueId,
                     child: Text(
                       '${t.driverName} / ${t.operatorName}',
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ))
               .toList(),
@@ -289,7 +288,7 @@ class _SupervisorAltStaffTemplateFormState
           items: _drivers
               .map((d) => DropdownMenuItem(
                     value: d.uniqueId,
-                    child: Text(d.name, overflow: TextOverflow.ellipsis),
+                    child: Text(d.name),
                   ))
               .toList(),
           onChanged: (v) => setState(() => _driverId = v),
@@ -303,7 +302,7 @@ class _SupervisorAltStaffTemplateFormState
           items: _operators
               .map((o) => DropdownMenuItem(
                     value: o.uniqueId,
-                    child: Text(o.name, overflow: TextOverflow.ellipsis),
+                    child: Text(o.name),
                   ))
               .toList(),
           onChanged: (v) => setState(() => _operatorId = v),
@@ -322,7 +321,6 @@ class _SupervisorAltStaffTemplateFormState
               _extraOperators.isEmpty
                   ? 'None — tap to add'
                   : _extraOperators.map((o) => o.name).join(', '),
-              overflow: TextOverflow.ellipsis,
               style: SupervisorTheme.inputTextStyle.copyWith(
                   color: _extraOperators.isEmpty
                       ? SupervisorTheme.faintText
@@ -337,11 +335,11 @@ class _SupervisorAltStaffTemplateFormState
           minLines: 1,
           maxLines: 3,
           style: SupervisorTheme.inputTextStyle,
-          decoration: SupervisorTheme.inputDecoration('Reason for change')
-              .copyWith(
+          decoration:
+              SupervisorTheme.inputDecoration('Reason for change').copyWith(
             hintText: 'e.g. Driver on leave',
-            errorText: _required(_reasonController.text.trim().isEmpty,
-                'Enter a reason'),
+            errorText: _required(
+                _reasonController.text.trim().isEmpty, 'Enter a reason'),
           ),
           onChanged: (_) => setState(() {}),
         ),
@@ -376,6 +374,7 @@ class _SupervisorAltStaffTemplateFormState
     return DropdownButtonFormField<T>(
       value: value,
       isExpanded: true,
+      itemHeight: null,
       style: SupervisorTheme.inputTextStyle,
       dropdownColor: SupervisorTheme.surface,
       decoration: SupervisorTheme.inputDecoration(label).copyWith(

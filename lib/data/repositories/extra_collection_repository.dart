@@ -52,8 +52,9 @@ class ExtraCollectionRepository {
     } on DioException catch (e) {
       final err = ApiRequestException.fromDio(e,
           fallback: 'Could not send the request. Please try again.');
-      final existing =
-          err.data is Map ? (err.data as Map)['extra_collection_request'] : null;
+      final existing = err.data is Map
+          ? (err.data as Map)['extra_collection_request']
+          : null;
       if (err.code == 'EXTRA_COLLECTION_PENDING' && existing is Map) {
         return ExtraCollectionRequest.fromJson(
             Map<String, dynamic>.from(existing));
@@ -120,6 +121,32 @@ class ExtraCollectionRepository {
     } on DioException catch (e) {
       throw ApiRequestException.fromDio(e,
           fallback: 'Could not load nearby stops.');
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchManualStops(
+    String id, {
+    String area = '',
+    String ward = '',
+    String search = '',
+    int page = 1,
+    bool showUnavailable = false,
+  }) async {
+    final dio = await authorizedDio();
+    try {
+      final response = await dio.get(
+          '${ApiConfig.extraCollectionRequests}$id/manual-stops/',
+          queryParameters: {
+            'area': area,
+            'ward': ward,
+            'term': search,
+            'page': page,
+            'show_unavailable': showUnavailable.toString()
+          });
+      return Map<String, dynamic>.from(response.data as Map);
+    } on DioException catch (e) {
+      throw ApiRequestException.fromDio(e,
+          fallback: 'Could not load collection points.');
     }
   }
 

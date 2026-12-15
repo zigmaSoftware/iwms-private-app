@@ -75,8 +75,8 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
     });
     _load();
     // Keep the vehicle and collected stops current while the map is open.
-    _autoRefresh = Timer.periodic(
-        const Duration(seconds: 30), (_) => _load(silent: true));
+    _autoRefresh =
+        Timer.periodic(const Duration(seconds: 30), (_) => _load(silent: true));
   }
 
   @override
@@ -278,7 +278,8 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: widget.title,
         subtitle: widget.tripDate == null
             ? null
@@ -286,7 +287,8 @@ class _SupervisorTripMapScreenState extends State<SupervisorTripMapScreen> {
         actions: [
           IconButton(
             tooltip: 'Refresh',
-            onPressed: _loading || _refreshing ? null : () => _load(silent: true),
+            onPressed:
+                _loading || _refreshing ? null : () => _load(silent: true),
             icon: _refreshing
                 ? const SizedBox.square(
                     dimension: 20,
@@ -445,7 +447,8 @@ class _StopPin extends StatelessWidget {
             ? SupervisorTheme.info
             : SupervisorTheme.mutedText;
     return Semantics(
-      label: 'Stop $sequence, ${collected ? 'collected' : isNext ? 'next' : 'pending'}',
+      label:
+          'Stop $sequence, ${collected ? 'collected' : isNext ? 'next' : 'pending'}',
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -531,8 +534,6 @@ class _ProgressCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   driverName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.caption.copyWith(fontSize: 14),
                 ),
               ),

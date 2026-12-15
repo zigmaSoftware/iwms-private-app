@@ -99,8 +99,8 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
     try {
       await _store.loadToday(_id);
     } catch (e) {
-      _statusError = friendlyError(e,
-          fallback: 'Could not load today\'s attendance.');
+      _statusError =
+          friendlyError(e, fallback: 'Could not load today\'s attendance.');
     }
     if (!mounted) return;
     setState(() => _statusLoading = false);
@@ -157,7 +157,9 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
         queryParameters: {'emp_id': _id, 'month': now.month, 'year': now.year},
       );
       final data = res.data;
-      if (data is Map && data['status'] == 'success' && data['records'] is List) {
+      if (data is Map &&
+          data['status'] == 'success' &&
+          data['records'] is List) {
         _records = (data['records'] as List)
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
@@ -229,18 +231,39 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
       AppFlash.info(context, 'Employee ID is missing.');
       return;
     }
+    final updating = _store.profile.value?.hasRegisteredFace == true;
+    if (updating) {
+      final confirmed = await SConfirmDialog.show(
+        context,
+        title: 'Update attendance face?',
+        message:
+            'Your new photo will replace the face used for future punches. Attendance history is kept.',
+        confirmLabel: 'Continue',
+      );
+      if (!confirmed || !mounted) return;
+    }
     final registered = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => SupervisorFaceRegisterScreen(
           employeeName: widget.name,
           employeeId: id,
+          replaceExisting: updating,
         ),
       ),
     );
     if (registered == true && mounted) {
       await _store.loadProfile(id, refresh: true);
       if (mounted) {
-        AppFlash.success(context, 'Face registered — you can now punch in.');
+        if (_store.profile.value?.hasRegisteredFace == true) {
+          AppFlash.success(
+              context,
+              updating
+                  ? 'Attendance face updated.'
+                  : 'Face registered — you can now punch in.');
+        } else {
+          AppFlash.info(context,
+              'Photo saved. Pull down to refresh your registration status.');
+        }
       }
     }
   }
@@ -260,7 +283,8 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
     final ok = await SConfirmDialog.show(
       context,
       title: 'Log out?',
-      message: 'You will need to sign in again to see your trips and decisions.',
+      message:
+          'You will need to sign in again to see your trips and decisions.',
       confirmLabel: 'Log out',
       destructive: true,
     );
@@ -272,7 +296,6 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return ColoredBox(
       color: SupervisorTheme.background,
       child: RefreshIndicator(
@@ -284,7 +307,7 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(
-              16, 12, 16, kSupervisorNavBarHeight + bottom + 24),
+              16, 12, 16, supervisorScrollBottomInset(context)),
           children: [
             ValueListenableBuilder<SupervisorProfile?>(
               valueListenable: _store.profile,
@@ -299,8 +322,8 @@ class _SupervisorMeScreenState extends State<SupervisorMeScreen> {
               ),
               ValueListenableBuilder<SupervisorTodayAttendance?>(
                 valueListenable: _store.today,
-                builder: (context, today, _) => ValueListenableBuilder<
-                    SupervisorProfile?>(
+                builder: (context, today, _) =>
+                    ValueListenableBuilder<SupervisorProfile?>(
                   valueListenable: _store.profile,
                   builder: (context, profile, _) => _AttendanceCard(
                     today: today,
@@ -464,10 +487,7 @@ class _ProfileHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: SupervisorText.title),
+                Text(name, style: SupervisorText.title),
                 const SizedBox(height: 4),
                 Text(
                   id == null ? designation : '$designation · $id',
@@ -505,8 +525,7 @@ class _AttendanceCard extends StatelessWidget {
   final VoidCallback onRegister;
   final VoidCallback onRetry;
 
-  static String _fmt(Duration d) =>
-      '${d.inHours.toString().padLeft(2, '0')}:'
+  static String _fmt(Duration d) => '${d.inHours.toString().padLeft(2, '0')}:'
       '${(d.inMinutes % 60).toString().padLeft(2, '0')}:'
       '${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
@@ -573,7 +592,8 @@ class _AttendanceCard extends StatelessWidget {
           if (needsFace) ...[
             SBanner(
               title: 'Register your face first',
-              message: 'Punching uses face recognition. It takes a few seconds.',
+              message:
+                  'Punching uses face recognition. It takes a few seconds.',
               tone: SupervisorTone.running,
               icon: Icons.face_retouching_natural_rounded,
               actionLabel: 'Register',
@@ -591,8 +611,14 @@ class _AttendanceCard extends StatelessWidget {
             color: onShift ? SupervisorTheme.warning : SupervisorTheme.accent,
             height: 64,
             expand: true,
-            onPressed: done ? null : onPunch,
+            onPressed: done ? null : (needsFace ? onRegister : onPunch),
           ),
+          if (!needsFace)
+            TextButton.icon(
+              onPressed: onRegister,
+              icon: const Icon(Icons.face_retouching_natural_rounded),
+              label: const Text('Update face'),
+            ),
           if (location != null) ...[
             const SizedBox(height: 10),
             Row(
@@ -646,8 +672,8 @@ class _TimeCell extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             value,
-            style: SupervisorText.heading
-                .copyWith(color: value == '--:--' ? SupervisorTheme.faintText : color),
+            style: SupervisorText.heading.copyWith(
+                color: value == '--:--' ? SupervisorTheme.faintText : color),
           ),
         ],
       ),
@@ -693,7 +719,8 @@ class _RecordsCard extends StatelessWidget {
       child: Column(
         children: [
           for (var i = 0; i < shown.length; i++) ...[
-            if (i > 0) const Divider(height: 1, color: SupervisorTheme.hairline),
+            if (i > 0)
+              const Divider(height: 1, color: SupervisorTheme.hairline),
             _RecordRow(record: shown[i]),
           ],
         ],

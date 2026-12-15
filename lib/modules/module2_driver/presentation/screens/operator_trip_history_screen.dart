@@ -1235,6 +1235,11 @@ class _CpDetailTile extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (cp.weightSource == 'weighbridge_allocated') ...[
+                  const SizedBox(height: 6),
+                  const Text('Weight allocated equally from weighbridge',
+                      style: TextStyle(fontSize: 11)),
+                ],
               ],
             ),
           ),
@@ -1369,11 +1374,12 @@ class _EventTimelineTile extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      _chip(
-                        '${event.collectedWeightKg.toStringAsFixed(2)} kg',
-                        Icons.scale_rounded,
-                        CaptainTheme.accent,
-                      ),
+                      if (event.collectedWeightKg != null)
+                        _chip(
+                          '${event.collectedWeightKg!.toStringAsFixed(2)} kg${event.weightSource == 'weighbridge_allocated' ? ' · weighbridge share' : ''}',
+                          Icons.scale_rounded,
+                          CaptainTheme.accent,
+                        ),
                       _chip(
                         event.scannedQr,
                         Icons.qr_code_2_rounded,

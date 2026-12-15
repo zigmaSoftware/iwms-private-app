@@ -249,7 +249,7 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
   Widget build(BuildContext context) {
     final ready = _serviceDate != null;
     final bottomPad = widget.embedded
-        ? kSupervisorNavBarHeight + MediaQuery.viewPaddingOf(context).bottom + 24
+        ? supervisorScrollBottomInset(context)
         : MediaQuery.viewPaddingOf(context).bottom + 24;
     final body = RefreshIndicator(
         color: SupervisorTheme.accent,
@@ -427,7 +427,7 @@ class _SupervisorHistoryScreenState extends State<SupervisorHistoryScreen>
     if (widget.embedded) return body;
     return Scaffold(
         backgroundColor: SupervisorTheme.background,
-        appBar: const SAppBar(title: 'Trip history'),
+        appBar: SAppBar.adaptive(context, title: 'Trip history'),
         body: body);
   }
 }

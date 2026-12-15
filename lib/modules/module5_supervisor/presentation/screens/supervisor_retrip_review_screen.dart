@@ -185,7 +185,8 @@ class _SupervisorRetripReviewScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Review re-trip',
         subtitle: _request.areaName.isEmpty ? null : _request.areaName,
       ),
@@ -207,7 +208,8 @@ class _SupervisorRetripReviewScreenState
                     SBanner(
                       tone: SupervisorTone.problem,
                       title: 'Could not load remaining stops',
-                      message: friendlyError(_loadError!, fallback: 'Try again.'),
+                      message:
+                          friendlyError(_loadError!, fallback: 'Try again.'),
                       actionLabel: 'Retry',
                       onAction: _busy ? null : _loadDetail,
                     )
@@ -262,7 +264,9 @@ class _SupervisorRetripReviewScreenState
                 SPill(
                   label: expiry,
                   icon: Icons.timer_outlined,
-                  color: expired ? SupervisorTheme.danger : SupervisorTheme.warning,
+                  color: expired
+                      ? SupervisorTheme.danger
+                      : SupervisorTheme.warning,
                   soft: expired
                       ? SupervisorTheme.dangerSoft
                       : SupervisorTheme.warningSoft,
@@ -271,7 +275,9 @@ class _SupervisorRetripReviewScreenState
           ),
           const SizedBox(height: 6),
           SKeyValueRow(
-              icon: Icons.tag_rounded, label: 'Trip', value: r.assignmentUniqueId),
+              icon: Icons.tag_rounded,
+              label: 'Trip',
+              value: r.assignmentUniqueId),
           if (r.requestedByName.isNotEmpty)
             SKeyValueRow(
                 icon: Icons.person_outline_rounded,
@@ -279,7 +285,9 @@ class _SupervisorRetripReviewScreenState
                 value: r.requestedByName),
           if (r.tripDate.isNotEmpty)
             SKeyValueRow(
-                icon: Icons.event_outlined, label: 'Trip date', value: r.tripDate),
+                icon: Icons.event_outlined,
+                label: 'Trip date',
+                value: r.tripDate),
           if (r.reason.isNotEmpty) ...[
             const SizedBox(height: 8),
             Container(
@@ -374,21 +382,20 @@ class _SupervisorRetripReviewScreenState
   Widget _stopsHeader() {
     final r = _request;
     final total = r.liveStops.length;
-    final title = r.livePendingBins.isNotEmpty &&
-            r.livePendingHouseholds.isNotEmpty
-        ? 'Stops to carry over'
-        : (r.livePendingHouseholds.isNotEmpty
-            ? 'Households to carry over'
-            : 'Collection points to carry over');
+    final title =
+        r.livePendingBins.isNotEmpty && r.livePendingHouseholds.isNotEmpty
+            ? 'Stops to carry over'
+            : (r.livePendingHouseholds.isNotEmpty
+                ? 'Households to carry over'
+                : 'Collection points to carry over');
     return SSectionHeader(
       title: title,
       subtitle: '${_selected.length} of $total selected',
       actionLabel: total == 0
           ? null
           : (_selected.length == total ? 'Clear all' : 'Select all'),
-      onAction: _busy || total == 0
-          ? null
-          : () => _setAll(_selected.length != total),
+      onAction:
+          _busy || total == 0 ? null : () => _setAll(_selected.length != total),
     );
   }
 
@@ -448,7 +455,8 @@ class _SupervisorRetripReviewScreenState
               ),
               SSeqBadge(
                 sequence: number,
-                tone: selected ? SupervisorTone.running : SupervisorTone.problem,
+                tone:
+                    selected ? SupervisorTone.running : SupervisorTone.problem,
               ),
               const SizedBox(width: 10),
               if (isHousehold) ...[
@@ -532,7 +540,8 @@ class _SupervisorRetripReviewScreenState
 }
 
 class _Impact extends StatelessWidget {
-  const _Impact({required this.value, required this.label, required this.color});
+  const _Impact(
+      {required this.value, required this.label, required this.color});
 
   final String value;
   final String label;

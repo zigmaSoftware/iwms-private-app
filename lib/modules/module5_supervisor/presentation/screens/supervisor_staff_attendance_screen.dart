@@ -84,7 +84,8 @@ class _SupervisorStaffAttendanceScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: const SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Staff attendance',
         subtitle: 'Today · tap a person for their records',
       ),
@@ -127,7 +128,8 @@ class _SupervisorStaffAttendanceScreenState
         children: [
           if (empty)
             const SCard(
-              child: SEmpty(icon: Icons.groups_rounded, title: 'No staff found'),
+              child:
+                  SEmpty(icon: Icons.groups_rounded, title: 'No staff found'),
             )
           else ...[
             SStatRow(children: [

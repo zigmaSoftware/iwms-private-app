@@ -71,8 +71,9 @@ class _TripLifecycleControlState extends State<TripLifecycleControl> {
     //  • running, all done  → big green "End trip"
     //  • running, stops left→ quiet red "End trip early" text button, so the
     //    destructive path is available but never the loudest thing on screen.
-    final allResolved =
-        trip.progress.total > 0 && trip.progress.resolved == trip.progress.total;
+    final allResolved = (trip.progress.total > 0 &&
+            trip.progress.resolved == trip.progress.total) ||
+        (trip.progress.total == 0 && trip.transferredStops.isNotEmpty);
 
     if (isRunning && !allResolved) {
       return SizedBox(
@@ -129,9 +130,7 @@ class _TripLifecycleControlState extends State<TripLifecycleControl> {
                 ),
               )
             : Icon(
-                isRunning
-                    ? Icons.flag_rounded
-                    : Icons.local_shipping_rounded,
+                isRunning ? Icons.flag_rounded : Icons.local_shipping_rounded,
                 size: 24,
               ),
         label: Text(
@@ -255,8 +254,7 @@ Future<void> _endTrip(
       if (context.mounted) {
         AppFlash.success(
           context,
-          'Requested next trip for the remaining stops — '
-          'awaiting supervisor approval',
+          'Request sent. Waiting for supervisor.',
         );
       }
     }
@@ -332,14 +330,14 @@ class _PendingRetripBannerState extends State<_PendingRetripBanner> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.hourglass_top_rounded, size: 19, color: CaptainTheme.gold),
+          Icon(Icons.hourglass_top_rounded, size: 32, color: CaptainTheme.gold),
           const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Awaiting supervisor approval',
+                  'Waiting for supervisor',
                   style: TextStyle(
                     color: CaptainTheme.strongText,
                     fontWeight: FontWeight.w800,
@@ -362,10 +360,8 @@ class _PendingRetripBannerState extends State<_PendingRetripBanner> {
                 const SizedBox(height: 4),
                 Text(
                   pending > 0
-                      ? 'Requested to end this trip with $pending stop(s) '
-                          'left. You can keep collecting while you wait.'
-                      : 'Requested to end this trip early. You can keep '
-                          'collecting while you wait.',
+                      ? '$pending stops left · Trip still active'
+                      : 'Trip still active',
                   style: TextStyle(
                     color: CaptainTheme.mutedText,
                     fontWeight: FontWeight.w600,
@@ -373,6 +369,13 @@ class _PendingRetripBannerState extends State<_PendingRetripBanner> {
                     height: 1.35,
                   ),
                 ),
+                // const SizedBox(height: 8),
+                // Row(children: [
+                //   Icon(Icons.local_shipping_outlined,
+                //       size: 22, color: CaptainTheme.accent),
+                //   const SizedBox(width: 8),
+                //   const Expanded(child: Text('You can keep collecting')),
+                // ]),
               ],
             ),
           ),
@@ -456,7 +459,7 @@ class _ConfirmEndSheet extends StatelessWidget {
           Icon(Icons.stop_circle_rounded, size: 40, color: CaptainTheme.danger),
           const SizedBox(height: 12),
           Text(
-            'End this trip?',
+            pendingStopCount > 0 ? 'Need to stop?' : 'Finish trip?',
             style: TextStyle(
               color: CaptainTheme.strongText,
               fontWeight: FontWeight.w800,
@@ -466,10 +469,8 @@ class _ConfirmEndSheet extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             pendingStopCount > 0
-                ? 'You still have $pendingStopCount stop(s) left. Ending now '
-                    'will ask your supervisor to arrange the rest on a '
-                    'follow-up trip.'
-                : 'All stops are resolved — this will mark the trip complete.',
+                ? '$pendingStopCount stops left\nAsk your supervisor to end this trip.'
+                : 'All stops resolved. Finish this trip now.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: CaptainTheme.mutedText,
@@ -492,7 +493,7 @@ class _ConfirmEndSheet extends StatelessWidget {
                     side: BorderSide(color: CaptainTheme.hairline),
                   ),
                   child: Text(
-                    'Cancel',
+                    'Go back',
                     style: TextStyle(
                       color: CaptainTheme.strongText,
                       fontWeight: FontWeight.w700,
@@ -513,9 +514,11 @@ class _ConfirmEndSheet extends StatelessWidget {
                     ),
                     elevation: 0,
                   ),
-                  child: const Text(
-                    'End Trip',
-                    style: TextStyle(fontWeight: FontWeight.w800),
+                  child: _ActionLabel(
+                    icon: pendingStopCount > 0
+                        ? Icons.arrow_forward_rounded
+                        : Icons.check_rounded,
+                    label: pendingStopCount > 0 ? 'Next' : 'Finish trip',
                   ),
                 ),
               ),
@@ -581,6 +584,7 @@ class _EndTripReasonSheet extends StatefulWidget {
 }
 
 class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
+  bool _showNote = false;
   late final TextEditingController _note =
       TextEditingController(text: widget.initial?.note ?? '');
   late RetripReasonCode? _selected = widget.reasonCodes
@@ -617,7 +621,8 @@ class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
         return;
       }
     }
-    Navigator.of(context).pop(EndTripReason(code: _selected?.value, note: text));
+    Navigator.of(context)
+        .pop(EndTripReason(code: _selected?.value, note: text));
   }
 
   @override
@@ -629,10 +634,10 @@ class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
       child: _sheetShell(
         context,
         children: [
-          Icon(Icons.edit_note_rounded, size: 36, color: CaptainTheme.gold),
+          Icon(Icons.touch_app_rounded, size: 40, color: CaptainTheme.accent),
           const SizedBox(height: 10),
           Text(
-            'Reason for ending early',
+            'Why stop?',
             style: TextStyle(
               color: CaptainTheme.strongText,
               fontWeight: FontWeight.w800,
@@ -641,11 +646,7 @@ class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
           ),
           const SizedBox(height: 6),
           Text(
-            pending > 0
-                ? '$pending stop(s) are still pending. Tell your '
-                    'supervisor why you need to stop now — they\'ll '
-                    'arrange the rest.'
-                : 'Tell your supervisor why you need to stop now.',
+            pending > 0 ? '$pending stops left · Choose one' : 'Choose one',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: CaptainTheme.mutedText,
@@ -656,56 +657,60 @@ class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
           ),
           if (_hasCodes) ...[
             const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                for (final code in widget.reasonCodes)
-                  ChoiceChip(
-                    label: Text(code.label),
-                    selected: _selected?.value == code.value,
-                    onSelected: (_) => setState(() => _selected = code),
-                    selectedColor: CaptainTheme.accent,
-                    backgroundColor: CaptainTheme.surfaceMuted,
-                    showCheckmark: false,
-                    side: BorderSide(color: CaptainTheme.hairline),
-                    labelStyle: TextStyle(
-                      color: _selected?.value == code.value
-                          ? Colors.white
-                          : CaptainTheme.strongText,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                    ),
-                  ),
-              ],
-            ),
+            LayoutBuilder(
+                builder: (context, constraints) => Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final code in widget.reasonCodes)
+                          _ReasonTile(
+                            code: code,
+                            width: (constraints.maxWidth - 8) / 2,
+                            selected: _selected?.value == code.value,
+                            onTap: () => setState(() => _selected = code),
+                          ),
+                      ],
+                    )),
           ],
           const SizedBox(height: 16),
-          TextField(
-            controller: _note,
-            autofocus: !_hasCodes,
-            maxLines: 3,
-            minLines: 2,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              hintText: _noteRequired
-                  ? (_hasCodes
-                      ? 'Describe the reason (at least $_minEndReasonLength characters)'
-                      : 'e.g. Vehicle breakdown, running out of shift...')
-                  : 'Add a note (optional)',
-              filled: true,
-              fillColor: CaptainTheme.surfaceMuted,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-              contentPadding: const EdgeInsets.all(14),
-              errorText: widget.errorText,
-              errorMaxLines: 3,
+          if (!_noteRequired &&
+              !_showNote &&
+              _note.text.isEmpty &&
+              widget.errorText == null)
+            TextButton.icon(
+              onPressed: () => setState(() => _showNote = true),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add note'),
             ),
-            style: TextStyle(color: CaptainTheme.strongText),
-          ),
+          if (_noteRequired ||
+              _showNote ||
+              _note.text.isNotEmpty ||
+              widget.errorText != null)
+            TextField(
+              controller: _note,
+              autofocus: !_hasCodes,
+              maxLines: 3,
+              minLines: 2,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                hintText: _noteRequired
+                    ? (_hasCodes
+                        ? 'Describe the reason (at least $_minEndReasonLength characters)'
+                        : 'e.g. Vehicle breakdown, running out of shift...')
+                    : 'Add a note (optional)',
+                filled: true,
+                fillColor: CaptainTheme.surfaceMuted,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.all(14),
+                errorText: widget.errorText,
+                errorMaxLines: 3,
+              ),
+              style: TextStyle(color: CaptainTheme.strongText),
+            ),
           const SizedBox(height: 16),
           Row(
             children: [
@@ -731,7 +736,7 @@ class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
               const SizedBox(width: 12),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: _submit,
+                  onPressed: _hasCodes && _selected == null ? null : _submit,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: CaptainTheme.accent,
                     foregroundColor: Colors.white,
@@ -741,15 +746,96 @@ class _EndTripReasonSheetState extends State<_EndTripReasonSheet> {
                     ),
                     elevation: 0,
                   ),
-                  child: const Text(
-                    'Submit',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
+                  child: const _ActionLabel(
+                      icon: Icons.send_rounded, label: 'Send request'),
                 ),
               ),
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ActionLabel extends StatelessWidget {
+  const _ActionLabel({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 24),
+          const SizedBox(height: 4),
+          Text(label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+        ],
+      );
+}
+
+class _ReasonTile extends StatelessWidget {
+  const _ReasonTile(
+      {required this.code,
+      required this.width,
+      required this.selected,
+      required this.onTap});
+  final RetripReasonCode code;
+  final double width;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, label) = switch (code.value.toUpperCase()) {
+      'VEHICLE_FULL' => (Icons.local_shipping_rounded, 'Truck full'),
+      'SHIFT_END' => (Icons.schedule_rounded, 'Shift ending'),
+      'ROAD_BLOCKED' => (Icons.do_not_disturb_on_rounded, 'Road blocked'),
+      'WEIGHMENT' => (Icons.scale_rounded, 'Weighment'),
+      'OTHER' => (Icons.more_horiz_rounded, 'Other'),
+      _ => (Icons.help_outline_rounded, code.label),
+    };
+    final foreground = selected ? Colors.white : CaptainTheme.strongText;
+    return SizedBox(
+      width: width,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          color: selected ? CaptainTheme.accent : CaptainTheme.surfaceMuted,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+                color: selected ? CaptainTheme.accent : CaptainTheme.hairline),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Align(
+                    alignment: Alignment.centerRight,
+                    child: Icon(
+                        selected ? Icons.check_circle : Icons.circle_outlined,
+                        size: 18,
+                        color: foreground)),
+                Icon(icon, size: 40, color: foreground),
+                const SizedBox(height: 8),
+                Text(label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: foreground,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700)),
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -820,11 +906,12 @@ Widget _sheetShell(BuildContext context, {required List<Widget> children}) {
         borderRadius: BorderRadius.circular(22),
         boxShadow: CaptainTheme.softShadow,
       ),
-      child: Column(
+      child: SingleChildScrollView(
+          child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: children,
-      ),
+      )),
     ),
   );
 }

@@ -46,7 +46,7 @@ class _SupervisorPointLocationMapScreenState
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(title: widget.title),
+      appBar: SAppBar.adaptive(context, title: widget.title),
       body: Stack(
         children: [
           FlutterMap(

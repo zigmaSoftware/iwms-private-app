@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:iwms_private_app/core/network/permission_error.dart';
 
 /// A request failure with the server's own words: `detail`, `message`, or the
 /// first DRF field error ("net_weight_kg: Net weight must be more than 0.").
@@ -25,6 +26,10 @@ class ApiRequestException implements Exception {
         'Cannot reach the server. Check your connection and try again.',
         code: 'NETWORK',
       );
+    }
+    final denied = asPermissionDenied(e);
+    if (denied != null) {
+      return ApiRequestException(denied.message, statusCode: 403, data: data);
     }
     String? text;
     String? code;

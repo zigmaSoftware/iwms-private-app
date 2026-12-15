@@ -188,6 +188,7 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
         s == BleScaleStatus.connecting ||
         s == BleScaleStatus.reconnecting;
   }
+
   String? _deviceName;
   String _liveWeight = '--';
 
@@ -879,23 +880,48 @@ class _HouseholdCollectSheetState extends State<HouseholdCollectSheet> {
     }
     final err = _ble.lastError;
     return switch (_ble.status.value) {
-      BleScaleStatus.idle || BleScaleStatus.scanning =>
-        ('Searching for scale…', 'Switch the scale on and keep it close', false),
-      BleScaleStatus.connecting =>
-        ('Connecting to ${_deviceName ?? 'scale'}…', 'Please wait', false),
-      BleScaleStatus.reconnecting =>
-        ('Scale signal lost', 'Searching again… keep the scale on and close', false),
+      BleScaleStatus.idle || BleScaleStatus.scanning => (
+          'Searching for scale…',
+          'Switch the scale on and keep it close',
+          false
+        ),
+      BleScaleStatus.connecting => (
+          'Connecting to ${_deviceName ?? 'scale'}…',
+          'Please wait',
+          false
+        ),
+      BleScaleStatus.reconnecting => _ble.scanThrottled
+          ? (
+              'Scale search paused',
+              err ??
+                  'Android will resume searching shortly. You can type the weight.',
+              false
+            )
+          : (
+              'Scale signal lost',
+              'Searching again… keep the scale on and close',
+              false
+            ),
       BleScaleStatus.noPermission => (
           'Bluetooth permission needed',
           'Allow "Nearby devices" for this app. You can still type weights.',
           true
         ),
-      BleScaleStatus.bluetoothOff =>
-        ('Bluetooth is off', err ?? 'Turn on Bluetooth.', true),
-      BleScaleStatus.notFound =>
-        ('Scale not found', err ?? 'Switch the scale on and keep it close.', true),
-      BleScaleStatus.error =>
-        ('Scale error', err ?? 'Something went wrong. Try again.', true),
+      BleScaleStatus.bluetoothOff => (
+          'Bluetooth is off',
+          err ?? 'Turn on Bluetooth.',
+          true
+        ),
+      BleScaleStatus.notFound => (
+          'Scale not found',
+          err ?? 'Switch the scale on and keep it close.',
+          true
+        ),
+      BleScaleStatus.error => (
+          'Scale error',
+          err ?? 'Something went wrong. Try again.',
+          true
+        ),
       BleScaleStatus.connected => ('Weighing scale', '', false),
     };
   }

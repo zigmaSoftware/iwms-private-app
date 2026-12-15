@@ -85,7 +85,8 @@ class _SupervisorHouseholdsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Households',
         subtitle: _loading ? null : '${_items.length} in your area',
       ),
@@ -190,8 +191,6 @@ class _SupervisorHouseholdsScreenState
               Expanded(
                 child: Text(
                   item.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.heading.copyWith(fontSize: 17),
                 ),
               ),
@@ -604,4 +603,3 @@ String _resolveMediaUrl(String path) {
   if (clean.startsWith('/')) return '$kOperatorProfileBaseUrl$clean';
   return '$kOperatorProfileBaseUrl/media/$clean';
 }
-

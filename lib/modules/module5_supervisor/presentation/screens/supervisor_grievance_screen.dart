@@ -16,7 +16,9 @@ import 'package:iwms_private_app/modules/module5_supervisor/presentation/widgets
 /// call-citizen button. Polls every 30 s and raises a local notification for
 /// new tickets.
 class SupervisorGrievanceScreen extends StatefulWidget {
-  const SupervisorGrievanceScreen({super.key});
+  const SupervisorGrievanceScreen({super.key, this.initialTicketId});
+
+  final String? initialTicketId;
 
   @override
   State<SupervisorGrievanceScreen> createState() =>
@@ -90,6 +92,7 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
   String _filter = 'all'; // all | raised | pending | escalated | resolved
   Timer? _poll;
   Set<String> _knownIds = {};
+  bool _initialTicketOpened = false;
 
   @override
   void initState() {
@@ -116,6 +119,15 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
         _loadError = null;
       });
       _knownIds = list.map((t) => t.uniqueId).toSet();
+      if (!_initialTicketOpened && widget.initialTicketId != null) {
+        _initialTicketOpened = true;
+        final matches = list.where((t) => t.uniqueId == widget.initialTicketId);
+        if (matches.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _openDetail(matches.first);
+          });
+        }
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -259,7 +271,8 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: const SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: 'Grievances',
         subtitle: 'Citizen complaints for your department',
       ),
@@ -438,13 +451,12 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
           const SizedBox(height: 8),
           Text(
             (t.title ?? '').isNotEmpty ? t.title! : 'Grievance',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
             style: SupervisorText.heading.copyWith(fontSize: 17),
           ),
           if (category.isNotEmpty) ...[
             const SizedBox(height: 2),
-            Text(category, style: SupervisorText.caption.copyWith(fontSize: 14)),
+            Text(category,
+                style: SupervisorText.caption.copyWith(fontSize: 14)),
           ],
           const SizedBox(height: 10),
           Wrap(
@@ -453,7 +465,8 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
             children: [
               if (sla != null) sla,
               if (t.handlerName != null)
-                SInfoChip(icon: Icons.engineering_outlined, label: t.handlerName!),
+                SInfoChip(
+                    icon: Icons.engineering_outlined, label: t.handlerName!),
               if ((t.locationText ?? '').isNotEmpty)
                 SInfoChip(icon: Icons.place_outlined, label: t.locationText!),
               SInfoChip(icon: Icons.schedule_rounded, label: _fmt(t.createdAt)),
@@ -463,10 +476,13 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
             const SizedBox(height: 12),
             const Divider(height: 1, color: SupervisorTheme.hairline),
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 if (!isStarted) ...[
-                  Expanded(
+                  SizedBox(
+                    width: 140,
                     child: SSecondaryButton(
                       label: 'Start',
                       icon: Icons.play_arrow_rounded,
@@ -474,9 +490,9 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
                       onPressed: busy ? null : () => _onStart(t),
                     ),
                   ),
-                  const SizedBox(width: 8),
                 ],
-                Expanded(
+                SizedBox(
+                  width: 140,
                   child: SSecondaryButton(
                     label: 'Escalate',
                     icon: Icons.trending_up_rounded,
@@ -485,8 +501,8 @@ class _SupervisorGrievanceScreenState extends State<SupervisorGrievanceScreen> {
                     onPressed: busy ? null : () => _onEscalate(t),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
+                SizedBox(
+                  width: 140,
                   child: SPrimaryButton(
                     label: 'Resolve',
                     icon: Icons.check_rounded,
@@ -589,7 +605,8 @@ class _SupervisorDetailSheet extends StatelessWidget {
           ],
           const SizedBox(height: 16),
           SSectionHeader(
-              title: 'Progress', count: t.timeline.isEmpty ? null : t.timeline.length),
+              title: 'Progress',
+              count: t.timeline.isEmpty ? null : t.timeline.length),
           if (t.timeline.isEmpty)
             Text('No updates yet.', style: SupervisorText.caption)
           else
@@ -620,8 +637,8 @@ class _SupervisorDetailSheet extends StatelessWidget {
               ),
               if (!last)
                 Expanded(
-                    child: Container(
-                        width: 2, color: SupervisorTheme.hairline)),
+                    child:
+                        Container(width: 2, color: SupervisorTheme.hairline)),
             ],
           ),
           const SizedBox(width: 12),
@@ -637,7 +654,8 @@ class _SupervisorDetailSheet extends StatelessWidget {
                         .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
                   if ((e.remarks ?? '').isNotEmpty)
-                    Text(e.remarks!, style: SupervisorText.body.copyWith(fontSize: 15)),
+                    Text(e.remarks!,
+                        style: SupervisorText.body.copyWith(fontSize: 15)),
                   Text(_fmt(e.at), style: SupervisorText.caption),
                 ],
               ),

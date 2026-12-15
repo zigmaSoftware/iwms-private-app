@@ -5,6 +5,7 @@ import 'package:iwms_private_app/data/repositories/trip_retrip_repository.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/data/supervisor_models.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_breakdowns_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_delay_review_screen.dart';
+import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_extra_collection_review_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_grievance_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_retrip_requests_screen.dart';
 import 'package:iwms_private_app/modules/module5_supervisor/presentation/screens/supervisor_retrip_review_screen.dart';
@@ -44,7 +45,8 @@ Future<void> openSupervisorNotification(
           final host = navigator.context;
           if (!host.mounted) return;
           if (request.isPending) {
-            final decided = await SupervisorRetripReviewScreen.push(host, request);
+            final decided =
+                await SupervisorRetripReviewScreen.push(host, request);
             if (decided == true) onChanged?.call();
             return;
           }
@@ -54,6 +56,15 @@ Future<void> openSupervisorNotification(
       }
       await push<void>(const SupervisorRetripRequestsScreen());
       return;
+    case 'EXTRA_COLLECTION_REQUESTED':
+    case 'EXTRA_COLLECTION_EXPIRED':
+      final extraId = id('extra_collection_request_id');
+      if (extraId != null) {
+        final decided = await SupervisorExtraCollectionReviewScreen.push(
+            navigator.context, extraId);
+        if (decided == true) onChanged?.call();
+        return;
+      }
     case 'VEHICLE_BREAKDOWN_REPORTED':
     case 'VEHICLE_REPLACEMENT_APPROVED':
     case 'VEHICLE_REPLACEMENT_REJECTED':
@@ -81,7 +92,10 @@ Future<void> openSupervisorNotification(
   }
 
   // Anything else that names a trip opens that trip, when it is loaded.
-  final tripId = id('assignment_id') ??
+  final tripId = (n.notificationType == 'STOP_REASSIGNED'
+          ? id('source_assignment_id')
+          : null) ??
+      id('assignment_id') ??
       id('trip_assignment_id') ??
       id('new_assignment_id');
   if (tripId != null) {

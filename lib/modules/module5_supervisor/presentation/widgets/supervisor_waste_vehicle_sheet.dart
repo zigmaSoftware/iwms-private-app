@@ -428,8 +428,6 @@ class _VehicleTileState extends State<_VehicleTile> {
                                 fontWeight: FontWeight.w600,
                                 color: SupervisorTheme.strongText,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           Text(

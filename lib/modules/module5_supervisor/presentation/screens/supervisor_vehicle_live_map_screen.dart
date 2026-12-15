@@ -139,7 +139,8 @@ class _SupervisorVehicleLiveMapScreenState
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: SupervisorTheme.background,
-      appBar: SAppBar(
+      appBar: SAppBar.adaptive(
+        context,
         title: widget.title,
         actions: [
           IconButton(
@@ -318,8 +319,6 @@ class _VehicleCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     names.isEmpty ? 'Crew' : names,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: SupervisorText.label
                         .copyWith(fontWeight: FontWeight.w600),
                   ),

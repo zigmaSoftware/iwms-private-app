@@ -10,8 +10,8 @@ import 'package:iwms_private_app/modules/module2_driver/presentation/theme/capta
 /// Live weight from the WeiHeng BLE scale. Returns the weight in kg the
 /// driver chose to use, or null.
 ///
-/// The connection stays up after the sheet closes, so the next bin reads
-/// instantly; "Disconnect" ends it.
+/// The GATT link stays connected between sheets. Broadcast scales keep their
+/// scan ready for five minutes after a sheet closes; "Disconnect" stops it.
 class DriverScaleSheet extends StatefulWidget {
   const DriverScaleSheet({super.key});
 
@@ -60,7 +60,8 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
     final kg = r?.kg;
     if (r == null || kg == null || r.overload || kg <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('No usable weight yet. Wait for the scale to settle.')));
+          content:
+              Text('No usable weight yet. Wait for the scale to settle.')));
       return;
     }
     Navigator.of(context).pop(double.parse(kg.toStringAsFixed(2)));
@@ -81,8 +82,7 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
     );
   }
 
-  Widget _body(
-      BuildContext context, BleScaleStatus status, ScaleReading? r) {
+  Widget _body(BuildContext context, BleScaleStatus status, ScaleReading? r) {
     final connected = status == BleScaleStatus.connected;
     final kg = r?.kg;
     final usable = connected &&
@@ -111,12 +111,16 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
           children: [
             Icon(Icons.monitor_weight_outlined, color: CaptainTheme.accent),
             const SizedBox(width: 10),
-            Expanded(child: Text('Bluetooth scale', style: CaptainText.heading)),
+            Expanded(
+                child: Text('Bluetooth scale', style: CaptainText.heading)),
             if (r?.batteryBars != null) _Battery(bars: r!.batteryBars!),
           ],
         ),
         const SizedBox(height: 4),
-        _StatusLine(status: status, device: _scale.deviceName.value),
+        _StatusLine(
+            status: status,
+            device: _scale.deviceName.value,
+            throttled: _scale.scanThrottled),
         const SizedBox(height: 16),
         _WeightPanel(reading: r, connected: connected),
         const SizedBox(height: 16),
@@ -208,8 +212,8 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
                   .map((b) => (b & 0xFF).toRadixString(16).padLeft(2, '0'))
                   .join(' ')
                   .toUpperCase(),
-              style: CaptainText.caption.copyWith(
-                  fontFamily: 'monospace', fontSize: 10),
+              style: CaptainText.caption
+                  .copyWith(fontFamily: 'monospace', fontSize: 10),
             ),
           ],
         ],
@@ -237,6 +241,12 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
           _scale.lastError ?? 'Turn on Bluetooth.',
           'Try again',
           () => _scale.start(),
+        ),
+      BleScaleStatus.reconnecting when _scale.scanThrottled => (
+          _scale.lastError ??
+              'Android paused Bluetooth search. It will retry shortly.',
+          null,
+          null,
         ),
       BleScaleStatus.notFound || BleScaleStatus.error => (
           _scale.lastError ??
@@ -272,9 +282,11 @@ class _DriverScaleSheetState extends State<DriverScaleSheet> {
 }
 
 class _StatusLine extends StatelessWidget {
-  const _StatusLine({required this.status, this.device});
+  const _StatusLine(
+      {required this.status, this.device, this.throttled = false});
   final BleScaleStatus status;
   final String? device;
+  final bool throttled;
 
   @override
   Widget build(BuildContext context) {
@@ -283,21 +295,23 @@ class _StatusLine extends StatelessWidget {
           'Connected${device == null ? '' : ' · $device'}',
           CaptainTheme.success
         ),
-      BleScaleStatus.scanning => ('Searching for the scale…', CaptainTheme.info),
+      BleScaleStatus.scanning => (
+          'Searching for the scale…',
+          CaptainTheme.info
+        ),
       BleScaleStatus.connecting => (
           'Connecting${device == null ? '' : ' to $device'}…',
           CaptainTheme.info
         ),
       BleScaleStatus.reconnecting => (
-          'Connection lost · reconnecting…',
+          throttled
+              ? 'Scale search paused · waiting to retry'
+              : 'Connection lost · reconnecting…',
           CaptainTheme.warning
         ),
       BleScaleStatus.notFound => ('Scale not found', CaptainTheme.danger),
       BleScaleStatus.bluetoothOff => ('Bluetooth is off', CaptainTheme.danger),
-      BleScaleStatus.noPermission => (
-          'Permission needed',
-          CaptainTheme.danger
-        ),
+      BleScaleStatus.noPermission => ('Permission needed', CaptainTheme.danger),
       BleScaleStatus.error => ('Could not connect', CaptainTheme.danger),
       BleScaleStatus.idle => ('Not connected', CaptainTheme.mutedText),
     };
@@ -315,8 +329,8 @@ class _StatusLine extends StatelessWidget {
         const SizedBox(width: 8),
         Flexible(
             child: Text(text,
-                style: CaptainText.caption.copyWith(
-                    color: color, fontWeight: FontWeight.w600))),
+                style: CaptainText.caption
+                    .copyWith(color: color, fontWeight: FontWeight.w600))),
       ],
     );
   }

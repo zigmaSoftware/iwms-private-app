@@ -287,6 +287,7 @@ class _SupervisorAddTeamFormState extends State<SupervisorAddTeamForm> {
         DropdownButtonFormField<String>(
           value: _dropdownValue(_driverId, _drivers),
           isExpanded: true,
+          itemHeight: null,
           style: SupervisorTheme.inputTextStyle,
           dropdownColor: SupervisorTheme.surface,
           decoration: SupervisorTheme.inputDecoration('Driver').copyWith(
@@ -298,7 +299,7 @@ class _SupervisorAddTeamFormState extends State<SupervisorAddTeamForm> {
           items: _drivers
               .map((d) => DropdownMenuItem(
                     value: d.uniqueId,
-                    child: Text(d.name, overflow: TextOverflow.ellipsis),
+                    child: Text(d.name),
                   ))
               .toList(),
           onChanged: _saving ? null : (v) => setState(() => _driverId = v),
@@ -307,6 +308,7 @@ class _SupervisorAddTeamFormState extends State<SupervisorAddTeamForm> {
         DropdownButtonFormField<String>(
           value: _dropdownValue(_operatorId, _operators),
           isExpanded: true,
+          itemHeight: null,
           style: SupervisorTheme.inputTextStyle,
           dropdownColor: SupervisorTheme.surface,
           decoration: SupervisorTheme.inputDecoration('Operator').copyWith(
@@ -318,7 +320,7 @@ class _SupervisorAddTeamFormState extends State<SupervisorAddTeamForm> {
           items: _operators
               .map((o) => DropdownMenuItem(
                     value: o.uniqueId,
-                    child: Text(o.name, overflow: TextOverflow.ellipsis),
+                    child: Text(o.name),
                   ))
               .toList(),
           onChanged: _saving ? null : (v) => setState(() => _operatorId = v),
@@ -337,7 +339,6 @@ class _SupervisorAddTeamFormState extends State<SupervisorAddTeamForm> {
               _extraOperators.isEmpty
                   ? 'None — tap to add'
                   : _extraOperators.map((o) => o.name).join(', '),
-              overflow: TextOverflow.ellipsis,
               style: SupervisorTheme.inputTextStyle.copyWith(
                   color: _extraOperators.isEmpty
                       ? SupervisorTheme.faintText

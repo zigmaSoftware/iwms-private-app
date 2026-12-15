@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
+import 'package:intl/intl.dart';
 
 import 'package:iwms_private_app/core/ui/app_flash.dart';
 import 'package:iwms_private_app/data/models/operator_trip_models.dart';
@@ -322,6 +323,26 @@ class _CaptainHomeTabState extends State<CaptainHomeTab> {
                 onNavigate: () => widget.onOpenMap(t),
                 onChanged: widget.onRefresh,
               ),
+            ],
+            if (t.transferredStops.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Card(
+                  child: ExpansionTile(
+                leading: const Icon(Icons.swap_horiz_rounded),
+                title: Text('Transferred (${t.transferredStops.length})'),
+                subtitle: const Text(
+                    'Assigned to another trip · no collection needed'),
+                children: [
+                  for (final transfer in t.transferredStops)
+                    ListTile(
+                      title: Text(
+                          transfer['name']?.toString() ?? 'Collection stop'),
+                      subtitle: Text(
+                          'To ${transfer['target_vehicle_no'] ?? transfer['target_assignment_id']}\n'
+                          '${transfer['reviewed_by_name'] ?? ''} · ${_transferReviewTime(transfer['reviewed_at'])}'),
+                    )
+                ],
+              )),
             ],
             const SizedBox(height: 20),
             _Segmented<_StopFilter>(
@@ -810,8 +831,7 @@ class _TripSwitcher extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: CaptainTheme.controlRadius,
               side: BorderSide(
-                color:
-                    isSelected ? CaptainTheme.accent : CaptainTheme.hairline,
+                color: isSelected ? CaptainTheme.accent : CaptainTheme.hairline,
               ),
             ),
             child: InkWell(
@@ -914,9 +934,7 @@ class _TripStatusCard extends StatelessWidget {
     final crewNames = hasCrew
         ? [
             if (crew.driver?.name != null) crew.driver!.name!,
-            ...crew.operators
-                .map((m) => m.name)
-                .whereType<String>(),
+            ...crew.operators.map((m) => m.name).whereType<String>(),
           ].where((n) => n.trim().isNotEmpty).join(', ')
         : '';
 
@@ -1006,7 +1024,8 @@ class _TripStatusCard extends StatelessWidget {
                   child: InkWell(
                     onTap: () => _showCrewDialog(context, crew),
                     child: Container(
-                      constraints: BoxConstraints(minHeight: CaptainTheme.minTap),
+                      constraints:
+                          BoxConstraints(minHeight: CaptainTheme.minTap),
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Align(
                         alignment: Alignment.centerLeft,
@@ -1314,8 +1333,8 @@ class _NextStopCard extends StatelessWidget {
                       height: 40,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(10),
-                        border:
-                            Border.all(color: CaptainTheme.hairline, width: 1.2),
+                        border: Border.all(
+                            color: CaptainTheme.hairline, width: 1.2),
                       ),
                       child: Icon(Icons.navigation_rounded,
                           size: 20, color: CaptainTheme.next),
@@ -1560,6 +1579,13 @@ List<OperatorTripHouseholdStop> _sortHouseholds(
     });
 }
 
+String _transferReviewTime(Object? value) {
+  final date = DateTime.tryParse(value?.toString() ?? '');
+  return date == null
+      ? 'Time unavailable'
+      : DateFormat('dd MMM, h:mm a').format(date.toLocal());
+}
+
 String _emptyFilterText(_StopFilter filter) {
   switch (filter) {
     case _StopFilter.todo:
@@ -1659,20 +1685,29 @@ void _showBinBreakdown(BuildContext context, OperatorTripCollectionPoint stop) {
   showWasteBreakdownWindow(
     context,
     title: stop.collectionPoint.name,
-    subtitle: stop.bin.binName,
-    rows: [
-      WasteBreakdownRow(
-        wasteType: stop.bin.wasteType?.name ?? 'Waste',
-        weightKg: stop.collectedWeightKg ?? 0,
-      ),
-    ],
+    subtitle: stop.weightSource == 'weighbridge_allocated'
+        ? '${stop.bin.binName} · Equal weighbridge share'
+        : stop.bin.binName,
+    rows: stop.collectedWeightKg == null
+        ? []
+        : [
+            WasteBreakdownRow(
+              wasteType: stop.bin.wasteType?.name ?? 'Waste',
+              weightKg: stop.collectedWeightKg!,
+            ),
+          ],
+    emptyMessage:
+        'Weight not recorded yet. A weighbridge entry can add it later.',
+    beforeImageUrl: stop.beforeImageUrl,
+    afterImageUrl: stop.afterImageUrl,
   );
 }
 
 void _showHouseholdBreakdown(
     BuildContext context, OperatorTripHouseholdStop stop) {
   final rows = stop.wasteBreakdown
-      .map((e) => WasteBreakdownRow(wasteType: e.wasteType, weightKg: e.weightKg))
+      .map((e) =>
+          WasteBreakdownRow(wasteType: e.wasteType, weightKg: e.weightKg))
       .toList();
   // A legacy collection with no per-type split still has the combined total.
   if (rows.isEmpty && stop.collectedWeightKg != null) {
@@ -1729,6 +1764,7 @@ class _StopsTimelineState extends State<_StopsTimeline> {
   final List<OperatorTripCollectionPoint> _extra = [];
   bool _hasMore = false;
   bool _loadingMore = false;
+  int _pageGeneration = 0;
 
   int get _total => widget.trip.progress.binTotalOr(widget.trip.progress.total);
 
@@ -1742,17 +1778,58 @@ class _StopsTimelineState extends State<_StopsTimeline> {
   void didUpdateWidget(covariant _StopsTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trip.assignmentUniqueId != widget.trip.assignmentUniqueId) {
+      _pageGeneration++;
       _extra.clear();
       _hasMore = _total > widget.trip.collectionPoints.length;
       return;
+    }
+    if (oldWidget.trip.weighmentRevision != widget.trip.weighmentRevision) {
+      _pageGeneration++;
+      _reloadLoadedPages(_pageGeneration);
     }
     final loaded = widget.trip.collectionPoints.length + _extra.length;
     if (loaded >= _total) _hasMore = false;
   }
 
+  /// The embedded first page refreshes with Today. Refresh already-loaded
+  /// later pages too when a weighment is created, corrected or removed.
+  Future<void> _reloadLoadedPages(int generation) async {
+    final pageCount = (_extra.length + 19) ~/ 20;
+    if (pageCount == 0) return;
+    final tripId = widget.trip.assignmentUniqueId;
+    final refreshed = <OperatorTripCollectionPoint>[];
+    try {
+      for (var pageNo = 2; pageNo <= pageCount + 1; pageNo++) {
+        final page = await GetIt.instance<OperatorTripRepository>()
+            .fetchCollectionPointsPage(tripId, pageNo);
+        if (!mounted ||
+            generation != _pageGeneration ||
+            widget.trip.assignmentUniqueId != tripId) {
+          return;
+        }
+        refreshed.addAll(page.items);
+        if (!page.hasNext) break;
+      }
+      setState(() {
+        _extra
+          ..clear()
+          ..addAll(refreshed);
+        _hasMore = widget.trip.collectionPoints.length + _extra.length < _total;
+      });
+    } catch (_) {
+      if (!mounted || generation != _pageGeneration) return;
+      // A failed refresh must not leave old weights visible as current.
+      setState(() {
+        _extra.clear();
+        _hasMore = _total > widget.trip.collectionPoints.length;
+      });
+    }
+  }
+
   /// Fetches the next page and appends it. Safe to call repeatedly.
   Future<void> loadMore() async {
     if (_loadingMore || !_hasMore) return;
+    final generation = _pageGeneration;
     setState(() => _loadingMore = true);
     try {
       // The embedded response IS page 1, so `_extra` holding N items means
@@ -1760,7 +1837,7 @@ class _StopsTimelineState extends State<_StopsTimeline> {
       final nextPage = (_extra.length ~/ 20) + 2;
       final page = await GetIt.instance<OperatorTripRepository>()
           .fetchCollectionPointsPage(widget.trip.assignmentUniqueId, nextPage);
-      if (!mounted) return;
+      if (!mounted || generation != _pageGeneration) return;
       setState(() {
         _extra.addAll(page.items);
         _hasMore = page.hasNext;
@@ -1816,6 +1893,22 @@ class _StopsTimelineState extends State<_StopsTimeline> {
           : stop.bin.binName,
       kindIcon: Icons.delete_outline_rounded,
       reason: collected ? null : stop.statusReason,
+      extra: stop.extraStop != null ||
+              (collected && stop.weightSource == 'weighbridge_allocated')
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (stop.extraStop != null)
+                Text(
+                    'Extra stop${stop.extraStop!['source_vehicle_no'] == null ? ' · added manually' : ' · from ${stop.extraStop!['source_vehicle_no']}'}',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: CaptainTheme.accent)),
+              if (collected && stop.weightSource == 'weighbridge_allocated')
+                Text('Weight allocated equally from weighbridge',
+                    style:
+                        TextStyle(fontSize: 12, color: CaptainTheme.mutedText)),
+            ])
+          : null,
       weightKg: collected ? stop.collectedWeightKg : null,
       onTap: collected
           ? () => _showBinBreakdown(context, stop)

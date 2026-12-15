@@ -161,8 +161,6 @@ class _VisitRow extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   'Trip ${visit.tripCode}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: SupervisorText.caption,
                 ),
                 if (stop.isCollected && stop.collectedAt != null)

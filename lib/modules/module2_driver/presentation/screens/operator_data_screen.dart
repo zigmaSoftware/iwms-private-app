@@ -3,6 +3,7 @@
 // ✅ Retains the 1-second Bluetooth delay you added
 // ✅ Keeps Customer Details visible at all times
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_bluetooth_serial/flutter_bluetooth_serial.dart';
@@ -34,8 +35,14 @@ import 'package:iwms_private_app/core/network/authorized_dio.dart';
 import 'package:iwms_private_app/core/api_config.dart';
 import 'package:iwms_private_app/data/repositories/auth_repository.dart';
 import 'package:iwms_private_app/modules/module3_operator/utils/assignment_status_store.dart';
+import 'package:path_provider/path_provider.dart';
 
 const BorderRadius _kOperatorCardRadius = BorderRadius.all(Radius.circular(18));
+
+bool _isConnectionFailure(Object error) =>
+    error is SocketException ||
+    error is http.ClientException ||
+    error is TimeoutException;
 
 class OperatorDataScreen extends StatefulWidget {
   final String customerId;
@@ -689,6 +696,7 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
         ..headers.addAll(await _authHeaders())
         ..fields['screen_unique_id'] = screenUniqueId
         ..fields['customer_id'] = widget.customerId
+        ..fields['assignment_id'] = widget.assignmentId ?? ''
         ..fields['waste_type'] = wasteTypeId
         ..fields['waste_type_id'] = wasteTypeId
         ..fields['weight'] = weight
@@ -750,10 +758,35 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
 
       return;
     } catch (err) {
+      if (!_isConnectionFailure(err)) {
+        if (mounted) {
+          AppFlash.warning(context,
+              'Could not save $type. The server rejected this entry; check it and retry.');
+        }
+        return;
+      }
       debugPrint("⚠️ _handleAdd offline mode triggered: $err");
+
+      late final String durablePhotoPath;
+      try {
+        final directory = Directory(
+            '${(await getApplicationDocumentsDirectory()).path}/pending_household_photos');
+        await directory.create(recursive: true);
+        durablePhotoPath =
+            '${directory.path}/${DateTime.now().microsecondsSinceEpoch}.jpg';
+        await image.copy(durablePhotoPath);
+      } catch (_) {
+        if (mounted) {
+          AppFlash.warning(context,
+              'Could not save the photo on this phone. Please retry this visit.');
+        }
+        return;
+      }
 
       final record = PendingRecord(
         screenId: screenUniqueId,
+        assignmentId: widget.assignmentId,
+        ownerId: (await getIt<AuthRepository>().getAuthenticatedUser())?.emp_id,
         customerId: widget.customerId,
         customerName: widget.customerName,
         contactNo: widget.contactNo,
@@ -761,7 +794,7 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
         weight: weight,
         latitude: double.tryParse(widget.latitude),
         longitude: double.tryParse(widget.longitude),
-        imagePath: image.path,
+        imagePath: durablePhotoPath,
         isUpdate: isUpdate,
         uniqueId: uniqueId ?? "uid_${DateTime.now().millisecondsSinceEpoch}",
       );
@@ -774,12 +807,21 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
       if (existing != null) {
         await _pendingDao.update(
           existing.copyWith(
+            assignmentId: widget.assignmentId,
+            ownerId: record.ownerId,
             weight: weight,
-            imagePath: image.path,
+            imagePath: durablePhotoPath,
             isUpdate: true,
             uniqueId: existing.uniqueId,
           ),
         );
+        if (existing.imagePath.contains('/pending_household_photos/')) {
+          try {
+            await File(existing.imagePath).delete();
+          } on FileSystemException {
+            // The replaced proof is already saved; orphan cleanup can wait.
+          }
+        }
       } else {
         await _pendingDao.insert(record);
       }
@@ -862,8 +904,20 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
         ..fields['total_waste_collected'] = totalWeight.toString();
 
       final response = await request.send();
-      final result =
-          json.decode((await http.Response.fromStream(response)).body);
+      final body = await http.Response.fromStream(response);
+      final result = json.decode(body.body);
+
+      if (response.statusCode >= 400) {
+        if (mounted) {
+          AppFlash.warning(
+              context,
+              result is Map
+                  ? (result['message']?.toString() ??
+                      'Could not submit this collection.')
+                  : 'Could not submit this collection.');
+        }
+        return;
+      }
 
       if (result['status'] != 'success') {
         // The server ANSWERED and refused (e.g. "No waste records found" when
@@ -896,11 +950,20 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
       // Fetch types again just in case, but keep defaults if fail
       _fetchWasteTypes();
     } catch (e) {
+      if (!_isConnectionFailure(e)) {
+        if (mounted) {
+          AppFlash.warning(context,
+              'Could not confirm this collection. Your entries are still here; please retry.');
+        }
+        return;
+      }
       debugPrint("⚠️ Finalize failed, storing offline: $e");
 
       final pendingFinalize = PendingFinalizeRecord(
         screenId: screenUniqueId,
         customerId: widget.customerId,
+        assignmentId: widget.assignmentId,
+        ownerId: (await getIt<AuthRepository>().getAuthenticatedUser())?.emp_id,
         totalWeight: _calculateTotalWeight(),
         entryType: "app",
       );
@@ -916,18 +979,21 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
         debugPrint("⚠️ Sync attempt failed: $err");
       }
 
-      await _recordCollectionHistory(totalWeight);
-      if (widget.assignmentId != null &&
-          widget.assignmentId!.trim().isNotEmpty) {
-        await AssignmentStatusStore.setStatusForAssignment(
-          widget.assignmentId!,
-          widget.customerId,
-          'collected',
-        );
-        await syncLog('collection_completed');
-        await _maybeCompleteAssignmentFromStore(widget.assignmentId!);
+      final stillPending = (await _finalizeDao.getAll())
+          .any((record) => record.screenId == screenUniqueId);
+      if (!stillPending) {
+        await _recordCollectionHistory(totalWeight);
+        if (widget.assignmentId != null &&
+            widget.assignmentId!.trim().isNotEmpty) {
+          await AssignmentStatusStore.setStatusForAssignment(
+              widget.assignmentId!, widget.customerId, 'collected');
+          await syncLog('collection_completed');
+          await _maybeCompleteAssignmentFromStore(widget.assignmentId!);
+        }
       }
-      await _showSuccessSheet(totalWeight, summary, offline: true);
+      // A queued visit is pending server confirmation. Do not mark the trip
+      // complete locally until the server has acknowledged the collection.
+      await _showSuccessSheet(totalWeight, summary, offline: stillPending);
       _resetUI();
       _fetchWasteTypes();
     } finally {
@@ -1119,13 +1185,20 @@ class _OperatorDataScreenState extends State<OperatorDataScreen>
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      offline ? 'Saved offline' : 'Collection recorded',
+                      offline
+                          ? 'Saved on phone · pending upload'
+                          : 'Collection recorded',
                       style: theme.textTheme.titleMedium
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
+                if (offline) ...[
+                  const Text(
+                      'This visit is not confirmed by the server yet. The app will retry when connected.'),
+                  const SizedBox(height: 6),
+                ],
                 Text(
                   'Total: ${totalWeight.toStringAsFixed(2)} kg',
                   style: theme.textTheme.titleLarge
